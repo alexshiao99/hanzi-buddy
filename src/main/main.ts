@@ -53,11 +53,17 @@ const isHidden = () => settings.get().mode === 'hidden';
 const hotkeyLabel = () => formatHotkey(settings.get().hotkey);
 
 // ---- window placement ---------------------------------------------------------------------------
-// One window serves both modes. Placement is kept here so another layout (e.g. a bottom-of-screen
-// strip) can be added later as a new mode.
+// One window serves every mode; only its placement and size change.
 
 const CARD_SIZE = { width: 400, height: 420 };
 const POPUP_SIZE = { width: 380, height: 360 };
+const STRIP_HEIGHT = 140;
+const STRIP_MAX_WIDTH = 1200;
+const MIN_SIZE: Record<AppMode, [width: number, height: number]> = {
+  card: [330, 170],
+  strip: [520, 96],
+  hidden: [330, 170],
+};
 
 function cardBounds() {
   const saved = settings.get().bounds;
@@ -76,6 +82,23 @@ function cardBounds() {
   };
 }
 
+/** Docked along the bottom of the main screen, centered. */
+function stripBounds() {
+  const area = screen.getPrimaryDisplay().workArea;
+  const width = Math.min(area.width - 48, STRIP_MAX_WIDTH);
+  return {
+    width,
+    height: STRIP_HEIGHT,
+    x: area.x + Math.round((area.width - width) / 2),
+    y: area.y + area.height - STRIP_HEIGHT - 12,
+  };
+}
+
+function boundsFor(mode: AppMode) {
+  if (mode === 'hidden') return popupBounds();
+  return mode === 'strip' ? stripBounds() : cardBounds();
+}
+
 /** Just below the mouse pointer, flipped above it / clamped so it stays on screen. */
 function popupBounds() {
   const cursor = screen.getCursorScreenPoint();
@@ -90,10 +113,12 @@ function popupBounds() {
 }
 
 function createWindow(): BrowserWindow {
+  const { mode } = settings.get();
+  const [minWidth, minHeight] = MIN_SIZE[mode];
   const w = new BrowserWindow({
-    ...(isHidden() ? popupBounds() : cardBounds()),
-    minWidth: 330,
-    minHeight: 170,
+    ...boundsFor(mode),
+    minWidth,
+    minHeight,
     frame: false,
     transparent: true,
     resizable: true,
@@ -113,10 +138,10 @@ function createWindow(): BrowserWindow {
     if (!isHidden()) w.showInactive();
   });
 
-  // Only the card's position is remembered; the popup always opens at the cursor.
+  // Only the card's position is remembered; the strip docks and the popup opens at the cursor.
   let saveTimer: NodeJS.Timeout | undefined;
   const saveBounds = () => {
-    if (isHidden()) return;
+    if (settings.get().mode !== 'card') return;
     clearTimeout(saveTimer);
     saveTimer = setTimeout(() => settings.set({ bounds: w.getBounds() }), 400);
   };
@@ -170,6 +195,7 @@ function hidePopup(): void {
 
 function applyMode(mode: AppMode): void {
   if (!win) return;
+  win.setMinimumSize(...MIN_SIZE[mode]); // before resizing, so a smaller mode isn't held at the old minimum
   if (mode === 'hidden') {
     hasAccessibility(true); // prompts only if not yet allowed
     selection.start();
@@ -180,7 +206,7 @@ function applyMode(mode: AppMode): void {
     trayFlash = ''; // the card shows notices itself
     if (app.isHidden()) app.show(); // the popup hides the whole app, and a hidden app can't show windows
     applyAlwaysOnTop(win, settings.get().alwaysOnTop);
-    win.setBounds(cardBounds());
+    win.setBounds(boundsFor(mode));
     win.showInactive();
   }
   updateTrayTitle();
@@ -328,18 +354,25 @@ function rebuildTrayMenu(): void {
   if (!tray) return;
   const s = settings.get();
   const hidden = s.mode === 'hidden';
+  const windowName = s.mode === 'strip' ? 'strip' : 'card';
+  const layouts: Array<{ mode: AppMode; label: string; sublabel?: string }> = [
+    { mode: 'card', label: 'Floating card' },
+    { mode: 'strip', label: 'Bottom strip', sublabel: 'A wide bar along the bottom of the screen' },
+    { mode: 'hidden', label: 'Hidden', sublabel: `No window — highlight Chinese, press ${hotkeyLabel()}` },
+  ];
   tray.setContextMenu(
     Menu.buildFromTemplate([
       hidden
         ? { label: 'Show card', click: () => updateSettings({ mode: 'card' }) }
-        : { label: win?.isVisible() ? 'Hide card' : 'Show card', click: () => toggleCard() },
-      {
-        label: 'Hidden mode',
-        sublabel: `No window — highlight Chinese, press ${hotkeyLabel()}`,
-        type: 'checkbox',
-        checked: hidden,
-        click: (i) => updateSettings({ mode: i.checked ? 'hidden' : 'card' }),
-      },
+        : { label: `${win?.isVisible() ? 'Hide' : 'Show'} ${windowName}`, click: () => toggleCard() },
+      { type: 'separator' },
+      ...layouts.map(({ mode, label, sublabel }) => ({
+        label,
+        sublabel,
+        type: 'radio' as const,
+        checked: s.mode === mode,
+        click: () => updateSettings({ mode }),
+      })),
       { type: 'separator' },
       { label: 'Watch clipboard', type: 'checkbox', checked: s.watchClipboard, enabled: !hidden, click: (i) => updateSettings({ watchClipboard: i.checked }) },
       { label: 'Always on top', type: 'checkbox', checked: s.alwaysOnTop, enabled: !hidden, click: (i) => updateSettings({ alwaysOnTop: i.checked }) },
@@ -385,6 +418,7 @@ function createTray(): void {
 
 function registerIpc(): void {
   ipcMain.handle('lookup', (_e, text: string) => getDict().lookup(text));
+  ipcMain.handle('char-details', (_e, char: string, contextPinyin: string) => getDict().charDetails(char, contextPinyin));
   // net.fetch uses Chromium's network stack.
   ipcMain.handle('translate', (_e, text: string) => {
     if (!canTranslate(settings.get())) return null;

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
-import { pinyin } from 'pinyin-pro';
-import type { CharInfo, LookupResult, WordInfo } from '../shared/types';
+import { convert, pinyin, polyphonic } from 'pinyin-pro';
+import type { CharDetails, CharInfo, LookupResult, WordInfo } from '../shared/types';
 
 const HAN = /\p{Script=Han}/u;
 const MAX_WORD_LEN = 8;
@@ -8,10 +8,24 @@ const MAX_WORD_LEN = 8;
 export const hasHan = (s: string): boolean => HAN.test(s);
 
 interface DictEntry {
+  /** Simplified form; the entry is also filed under its traditional form when that differs. */
+  simplified: string;
   /** Normalized numbered pinyin, e.g. "xi3 huan0". */
   reading: string;
   defs: string[];
+  /** CC-CEDICT capitalizes the pinyin of names and places. */
+  proper: boolean;
 }
+
+const MAX_CHAR_WORDS = 10;
+
+/** "xue2 xi2" → "xuéxí" (syllables joined, as in WordInfo.pinyin). */
+const markReading = (numbered: string) =>
+  numbered
+    .split(' ')
+    .map((syl) => (syl.endsWith('0') ? syl.slice(0, -1) : convert(syl, { format: 'numToSymbol' })))
+    .join('');
+const toneOf = (numbered: string) => Number(numbered.at(-1)) || 0;
 
 /** Lowercase, ü instead of u:, neutral tone as 0 — matches pinyin-pro's `toneType: 'num'` output. */
 function normalizeReading(reading: string): string {
@@ -70,7 +84,12 @@ export class Dictionary {
       const m = re.exec(line);
       if (!m) continue;
       const [, trad, simp, reading, defsRaw] = m;
-      const entry: DictEntry = { reading: normalizeReading(reading), defs: defsRaw.split('/').filter(Boolean) };
+      const entry: DictEntry = {
+        simplified: simp,
+        reading: normalizeReading(reading),
+        defs: defsRaw.split('/').filter(Boolean),
+        proper: /^[A-Z]/.test(reading),
+      };
       this.add(simp, entry);
       if (trad !== simp) this.add(trad, entry);
     }
@@ -96,6 +115,49 @@ export class Dictionary {
     const defs: string[] = [];
     for (const e of ordered) for (const d of e.defs) if (!defs.includes(d)) defs.push(d);
     return defs.slice(0, 8);
+  }
+
+  /**
+   * Readings, meanings and example words for one character. `contextPinyin` (tone-marked, as in
+   * CharInfo.pinyin) puts the reading used in the looked-up text first.
+   */
+  charDetails(char: string, contextPinyin: string): CharDetails {
+    const byReading = new Map<string, { pinyin: string; tone: number; defs: string[] }>();
+    for (const e of this.map.get(char) ?? []) {
+      if (e.proper && (this.map.get(char)?.length ?? 0) > 1) continue; // surnames etc. when there's more
+      const reading = byReading.get(e.reading) ?? { pinyin: markReading(e.reading), tone: toneOf(e.reading), defs: [] };
+      for (const d of e.defs) if (!reading.defs.includes(d)) reading.defs.push(d);
+      byReading.set(e.reading, reading);
+    }
+    // Characters missing from the dictionary still get their readings from pinyin-pro.
+    if (byReading.size === 0) {
+      const marked = polyphonic(char, { type: 'array' })[0] ?? [];
+      const numbered = polyphonic(char, { type: 'array', toneType: 'num' })[0] ?? [];
+      marked.forEach((p, i) => byReading.set(p, { pinyin: p, tone: toneOf(numbered[i] ?? ''), defs: [] }));
+    }
+    const readings = [...byReading.values()].sort(
+      (a, b) => Number(b.pinyin === contextPinyin) - Number(a.pinyin === contextPinyin),
+    );
+
+    // Without frequency data, prefer two-character words, then entries with more senses (a rough proxy for
+    // common words). Names are kept, since CC-CEDICT also capitalizes words like 中国 and 中文.
+    const seen = new Set<DictEntry>();
+    const candidates: Array<{ hanzi: string; entry: DictEntry }> = [];
+    for (const [key, entries] of this.map) {
+      if (key.length < 2 || key.length > 4 || !key.includes(char)) continue;
+      for (const entry of entries) {
+        if (seen.has(entry) || isSecondary(entry)) continue;
+        seen.add(entry);
+        candidates.push({ hanzi: entry.simplified.includes(char) ? entry.simplified : key, entry });
+      }
+    }
+    const rank = (c: { hanzi: string; entry: DictEntry }) => (c.hanzi.length === 2 ? 0 : 100) - c.entry.defs.length;
+    const words = candidates
+      .sort((a, b) => rank(a) - rank(b) || a.hanzi.localeCompare(b.hanzi))
+      .slice(0, MAX_CHAR_WORDS)
+      .map(({ hanzi, entry }) => ({ hanzi, pinyin: markReading(entry.reading), defs: entry.defs.slice(0, 3) }));
+
+    return { char, readings, words };
   }
 
   /** Splits text into runs of Han and non-Han characters. Returns [start, end) ranges over `chars`. */
