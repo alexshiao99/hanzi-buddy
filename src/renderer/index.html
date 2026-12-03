@@ -38,7 +38,7 @@
         <section id="view-lookup" class="view">
           <div id="empty" class="hint">
             <div class="hint-big">复制 · 学习</div>
-            <p>Copy any Chinese text, or highlight it and press <span id="hotkey-hint"></span>.</p>
+            <p>Copy any Chinese text, or highlight it and <span class="nowrap">press <span id="hotkey-hint"></span>.</span></p>
           </div>
           <div id="result" hidden>
             <div id="hanzi" class="hanzi"></div>
@@ -54,6 +54,19 @@
               <summary>Word by word</summary>
               <ul id="word-list" class="word-list"></ul>
             </details>
+          </div>
+          <div id="char-panel" class="char-panel" hidden>
+            <div class="char-head">
+              <button id="btn-char-back" class="icon" title="Back to the lookup (Esc)" aria-label="Back">←</button>
+              <div id="char-big" class="char-big"></div>
+              <div class="char-actions">
+                <button id="btn-char-speak" title="Listen" aria-label="Listen">🔊</button>
+                <button id="btn-char-save" title="Save this character">☆ Save</button>
+              </div>
+            </div>
+            <ul id="char-readings" class="char-readings"></ul>
+            <div id="char-words-title" class="section-title"></div>
+            <ul id="char-words" class="word-list"></ul>
           </div>
         </section>
 
@@ -81,7 +94,7 @@
                 <div id="review-pinyin" class="review-pinyin"></div>
                 <div id="review-meaning" class="review-meaning"></div>
               </div>
-              <div id="review-prompt" class="review-prompt">tap to reveal</div>
+              <div id="review-prompt" class="review-prompt">click or press Space</div>
             </button>
             <div class="actions review-actions">
               <button id="btn-review-speak">🔊</button>

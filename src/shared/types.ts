@@ -17,6 +17,15 @@ export interface WordInfo {
   isHan: boolean;
 }
 
+/** Everything the dictionary knows about one character, for the character details panel. */
+export interface CharDetails {
+  char: string;
+  /** Each reading with its meanings, the one used in context (if known) first. */
+  readings: Array<{ pinyin: string; tone: number; defs: string[] }>;
+  /** Common-looking words that contain the character (no frequency data, so a best guess). */
+  words: Array<{ hanzi: string; pinyin: string; defs: string[] }>;
+}
+
 export interface LookupResult {
   text: string;
   /** Whole-phrase pinyin, words separated by spaces: "wǒ xǐhuan xué zhōngwén". */
@@ -52,6 +61,7 @@ export interface Settings {
   hotkey: string;
   /**
    * card: floating card that stays visible and follows the clipboard.
+   * strip: the same, as a wide, short bar docked along the bottom of the screen.
    * hidden: no window; highlighted Chinese is watched and the hotkey opens a popup at the cursor.
    */
   mode: AppMode;
@@ -62,7 +72,7 @@ export interface Settings {
   savedSort: SavedSort;
 }
 
-export const APP_MODES = ['card', 'hidden'] as const;
+export const APP_MODES = ['card', 'strip', 'hidden'] as const;
 export type AppMode = (typeof APP_MODES)[number];
 
 export const SAVED_SORTS = ['recent', 'pinyin', 'practice'] as const;
@@ -75,6 +85,7 @@ export type IncomingSource = 'clipboard' | 'hotkey';
 
 export interface HanziApi {
   lookup(text: string): Promise<LookupResult>;
+  charDetails(char: string, contextPinyin: string): Promise<CharDetails>;
   translate(text: string): Promise<string | null>;
   speak(text: string, slow: boolean): Promise<void>;
   copyText(text: string): Promise<void>;

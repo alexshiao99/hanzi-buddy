@@ -1,6 +1,6 @@
 import { hotkeyLabel } from '../shared/hotkey';
 import { groupSaved, plain } from '../shared/saved-order';
-import { canTranslate, type HanziApi, type LookupResult, type SavedItem, type SavedSort, type Settings, type WordInfo } from '../shared/types';
+import { canTranslate, type AppMode, type CharDetails, type HanziApi, type LookupResult, type SavedItem, type SavedSort, type Settings, type WordInfo } from '../shared/types';
 
 declare global {
   interface Window {
@@ -70,10 +70,14 @@ function confirmClick(button: HTMLElement, restore: () => void, label = 'Delete?
 
 type View = 'lookup' | 'saved' | 'review';
 
+const NEXT_MODE: Record<AppMode, AppMode> = { card: 'strip', strip: 'hidden', hidden: 'card' };
+
 let settings: Settings;
 let savedItems: SavedItem[] = [];
 let current: { result: LookupResult; translation: string | null; translating: boolean } | null = null;
 let lookupSeq = 0;
+/** The character details panel, shown in place of the lookup result while open. */
+let openChar: CharDetails | null = null;
 
 const savedByHanzi = (hanzi: string) => savedItems.find((i) => i.hanzi === hanzi);
 
@@ -111,13 +115,23 @@ function applySettings(s: Settings): void {
   pin.classList.toggle('on', s.alwaysOnTop);
   pin.title = s.alwaysOnTop ? 'Always on top (click to turn off)' : 'Not on top (click to keep on top)';
 
-  const popup = s.mode === 'hidden';
-  document.body.classList.toggle('popup', popup);
+  document.body.classList.toggle('popup', s.mode === 'hidden');
+  document.body.classList.toggle('strip', s.mode === 'strip');
+  if (s.mode === 'strip') {
+    // The strip only shows the lookup itself: no tabs, and too short for character details.
+    if ($('view-lookup').hidden) switchView('lookup');
+    if (openChar) closeChar();
+  }
+  // The mode button shows where it goes next: card → strip → hidden → card.
+  const next = NEXT_MODE[s.mode];
   const mode = $('btn-mode');
-  mode.textContent = popup ? '▣' : '◌';
-  mode.title = popup
-    ? 'Switch back to the floating card'
-    : `Hidden mode: no window. Highlight Chinese anywhere and press ${label} for a popup.`;
+  mode.textContent = { card: '▣', strip: '▬', hidden: '◌' }[next];
+  mode.title = {
+    card: 'Switch to the floating card',
+    strip: 'Switch to a bar along the bottom of the screen',
+    hidden: `Hidden mode: no window. Highlight Chinese anywhere and press ${label} for a popup.`,
+  }[next];
+  mode.setAttribute('aria-label', mode.title);
 
   if (current) {
     if (!couldTranslate && canTranslate(s)) void runTranslation(current.result, lookupSeq);
@@ -133,6 +147,8 @@ const say = (text: string, slow = false) => void api.speak(text, slow);
 
 async function showLookup(text: string): Promise<void> {
   const seq = ++lookupSeq;
+  openChar = null;
+  $('char-panel').hidden = true;
   switchView('lookup');
   const translation = api.translate(text); // independent of the lookup, so start both at once
   const result = await api.lookup(text);
@@ -180,9 +196,10 @@ function rubyFor(word: WordInfo): HTMLElement {
       continue;
     }
     const ruby = h('ruby', { className: `t${c.tone}` }, c.char, h('rt', { text: c.pinyin }));
+    // The strip is too short for the details panel, so there a click just reads the word aloud.
+    ruby.addEventListener('click', () => (settings.mode === 'strip' ? say(word.hanzi) : void showChar(c.char, c.pinyin)));
     span.append(ruby);
   }
-  span.addEventListener('click', () => say(word.hanzi));
   return span;
 }
 
@@ -194,7 +211,7 @@ const dictionaryGloss = (result: LookupResult) =>
 
 function renderResult(): void {
   $('empty').hidden = !!current;
-  $('result').hidden = !current;
+  $('result').hidden = !current || !!openChar;
   if (!current) return;
   const { result, translation, translating } = current;
 
@@ -226,10 +243,55 @@ function renderResult(): void {
 
   const hanWords = result.words.filter((w) => w.isHan);
   $('words').hidden = hanWords.length === 0;
-  $('word-list').replaceChildren(...hanWords.map(wordRow));
+  $('word-list').replaceChildren(...hanWords.map((w) => wordRow(w)));
+  if (openChar) renderChar();
 }
 
-function wordRow(word: WordInfo): HTMLLIElement {
+// ---- character details --------------------------------------------------------------------------
+
+async function showChar(char: string, contextPinyin: string): Promise<void> {
+  const seq = lookupSeq;
+  const details = await api.charDetails(char, contextPinyin);
+  if (seq !== lookupSeq) return; // a new lookup arrived meanwhile
+  openChar = details;
+  renderResult();
+  $('char-panel').hidden = false;
+  document.querySelector('main')?.scrollTo(0, 0);
+}
+
+function closeChar(): void {
+  openChar = null;
+  $('char-panel').hidden = true;
+  renderResult();
+}
+
+function renderChar(): void {
+  if (!openChar) return;
+  const { char, readings, words } = openChar;
+  const main = readings[0];
+  $('char-big').replaceChildren(
+    h('ruby', { className: `t${main?.tone ?? 0}` }, char, h('rt', { text: main?.pinyin ?? '' })),
+  );
+  const saveBtn = $('btn-char-save');
+  const isSaved = !!savedByHanzi(char);
+  disarm(saveBtn);
+  saveBtn.textContent = isSaved ? '★ Saved' : '☆ Save';
+  saveBtn.classList.toggle('saved', isSaved);
+  $('char-readings').replaceChildren(
+    ...readings.map((r) =>
+      h(
+        'li',
+        {},
+        h('span', { className: `char-reading t${r.tone}`, text: r.pinyin }),
+        h('span', { className: 'entry-defs', text: r.defs.slice(0, 6).join('; ') || '(no dictionary meaning)' }),
+      ),
+    ),
+  );
+  $('char-words-title').textContent = words.length ? `Words with ${char}` : '';
+  $('char-words').replaceChildren(...words.map((w) => wordRow(w, () => void showLookup(w.hanzi))));
+}
+
+function wordRow(word: Pick<WordInfo, 'hanzi' | 'pinyin' | 'defs'>, open?: () => void): HTMLLIElement {
   const saved = savedByHanzi(word.hanzi);
   const meaning = word.defs.slice(0, 4).join('; ');
   const starText = saved ? '★' : '☆';
@@ -243,7 +305,12 @@ function wordRow(word: WordInfo): HTMLLIElement {
   return h(
     'li',
     {},
-    h('div', { className: 'entry-hanzi', text: word.hanzi, title: 'Listen', onClick: () => say(word.hanzi) }),
+    h('div', {
+      className: 'entry-hanzi',
+      text: word.hanzi,
+      title: open ? 'Look up' : 'Listen',
+      onClick: open ?? (() => say(word.hanzi)),
+    }),
     h(
       'div',
       { className: 'entry-body' },
@@ -378,8 +445,11 @@ function renderReview(): void {
   $('review-meaning').textContent = reviewItem.translation;
   $('review-answer').hidden = !revealed;
   $('review-prompt').hidden = revealed;
-  $<HTMLButtonElement>('btn-again').disabled = !revealed;
-  $<HTMLButtonElement>('btn-got').disabled = !revealed;
+  for (const id of ['btn-again', 'btn-got']) {
+    const b = $<HTMLButtonElement>(id);
+    b.disabled = !revealed;
+    b.classList.toggle('unrevealed', !revealed);
+  }
 }
 
 function reveal(): void {
@@ -414,12 +484,19 @@ function wire(): void {
   $('btn-pin').addEventListener('click', () => void api.setSettings({ alwaysOnTop: !settings.alwaysOnTop }));
   $('btn-close').addEventListener('click', () => void api.hideWindow());
   $('btn-mode').addEventListener('click', () => {
-    void api.setSettings({ mode: settings.mode === 'hidden' ? 'card' : 'hidden' });
+    void api.setSettings({ mode: NEXT_MODE[settings.mode] });
   });
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && settings.mode === 'hidden' && (e.target as HTMLElement).tagName !== 'INPUT') {
-      void api.hideWindow();
-    }
+    if (e.key !== 'Escape' || (e.target as HTMLElement).tagName === 'INPUT') return;
+    if (openChar && !$('view-lookup').hidden) closeChar(); // Esc steps back out of the details first
+    else if (settings.mode === 'hidden') void api.hideWindow();
+  });
+  $('btn-char-back').addEventListener('click', closeChar);
+  $('btn-char-speak').addEventListener('click', () => openChar && say(openChar.char));
+  $('btn-char-save').addEventListener('click', () => {
+    if (!openChar) return;
+    const main = openChar.readings[0];
+    void toggleSave($('btn-char-save'), renderChar, openChar.char, main?.pinyin ?? '', main?.defs.slice(0, 3).join('; ') ?? '');
   });
 
   $('btn-speak').addEventListener('click', () => current && say(current.result.text));
