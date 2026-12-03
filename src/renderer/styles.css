@@ -101,8 +101,21 @@ details,
 }
 
 .tabs button {
-  padding: 4px 7px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 5px 8px;
   white-space: nowrap;
+}
+
+.tabs svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .controls {
@@ -146,11 +159,31 @@ button:disabled {
   font-weight: 600;
 }
 
+.tabs button.active svg {
+  stroke-width: 1.7;
+}
+
 button.icon {
   background: transparent;
   color: var(--muted);
   width: 26px;
   padding: 3px 0;
+}
+
+/* Direction switch: 中→EN (default) or EN→中 (highlighted in the accent color). */
+button.direction {
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 6px;
+  margin-right: 2px;
+  white-space: nowrap;
+}
+
+button.direction.flipped {
+  color: var(--accent);
+  border-color: var(--accent);
 }
 
 /* Hidden-mode popup: clipboard and always-on-top controls don't apply. */
@@ -280,7 +313,55 @@ body.tones .t3 { color: var(--t3); }
 body.tones .t4 { color: var(--t4); }
 body.tones .t0 { color: var(--t0); }
 
+/* ---- 学英语 (mirror mode): English text with 音标 above each word ---- */
+
+.hanzi.en {
+  font: 500 26px/1.3 -apple-system, sans-serif;
+  word-break: normal;
+}
+
+.hanzi.en.medium {
+  font-size: 21px;
+}
+
+.hanzi.en.long {
+  font-size: 16px;
+}
+
+/* English keeps its own spaces between words, so punctuation sits right after the word: "yesterday." */
+.hanzi.en .word {
+  margin-right: 0;
+}
+
+/* IPA needs room to read: bigger than pinyin relative to the word, in a font with the IPA letters. */
+.hanzi.en ruby rt,
+.hanzi.en.long ruby rt {
+  font: 400 0.5em 'Lucida Grande', 'Helvetica Neue', sans-serif;
+  letter-spacing: 0.01em;
+}
+
+ruby.en-word {
+  ruby-align: center;
+}
+
+.entry-hanzi.en {
+  font: 500 15px/1.3 -apple-system, sans-serif;
+  min-width: 5.5em;
+  max-width: 9em;
+  overflow-wrap: anywhere;
+}
+
+.review-hanzi.en {
+  font: 600 32px/1.2 -apple-system, sans-serif;
+}
+
+/* 🔊 美 (American) only exists in 学英语 mode; 🔊 英 is British there. */
+body:not(.learn-en) .en-only {
+  display: none;
+}
+
 .pinyin-line {
+  white-space: pre-line; /* 英 and 美 on their own lines in 学英语 */
   margin-top: 4px;
   color: var(--muted);
   font-size: 13px;
@@ -440,16 +521,7 @@ button.confirm {
   font-weight: 600;
 }
 
-.section-title {
-  margin-top: 16px;
-  color: var(--muted);
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-}
-
-.section-title:empty {
+.section-label:empty {
   display: none;
 }
 
@@ -568,6 +640,33 @@ button.confirm {
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.2);
 }
 
+/* ---- translate (English → Chinese) ---- */
+
+.toolbar button[type='submit'] {
+  flex-shrink: 0;
+}
+
+.en-result {
+  margin-top: 14px;
+}
+
+.en-result .hanzi {
+  cursor: pointer;
+}
+
+#en-status {
+  margin-top: 12px;
+}
+
+.section-label {
+  margin-top: 14px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
 /* ---- bottom strip ---- */
 /* A wide, short bar: controls in a narrow column on the left, the lookup laid out in one row. */
 
@@ -578,8 +677,8 @@ body.strip #card {
 body.strip header {
   flex-direction: column;
   justify-content: space-between;
-  width: 40px;
-  padding: 8px 0;
+  width: 48px;
+  padding: 6px 0;
   border-bottom: none;
   border-right: 1px solid var(--border);
 }
@@ -592,6 +691,13 @@ body.strip #btn-pin {
 body.strip .controls {
   flex-direction: column;
   align-items: center;
+  gap: 0;
+}
+
+body.strip button.direction {
+  font-size: 10px;
+  padding: 1px 3px;
+  margin: 0;
 }
 
 body.strip main {

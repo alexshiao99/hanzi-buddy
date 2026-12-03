@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { DEFAULT_HOTKEY } from '../shared/hotkey';
-import { APP_MODES, SAVED_SORTS, type Bounds, type SavedItem, type Settings } from '../shared/types';
+import { APP_MODES, DIRECTIONS, SAVED_SORTS, type Bounds, type Lang, type SavedItem, type Settings } from '../shared/types';
 
 /** A JSON file with atomic writes (temp file + rename) so a crash can't corrupt it. */
 class JsonFile<T> {
@@ -43,6 +43,8 @@ export const DEFAULT_SETTINGS: Settings = {
   onlineTranslation: true,
   translationNoticeSeen: false,
   savedSort: 'recent',
+  translateHotkey: 'DoubleControl',
+  direction: 'zh-en',
 };
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -65,6 +67,8 @@ function sanitizeSettings(raw: Record<string, unknown>): Settings {
   if (typeof raw.hotkey === 'string' && raw.hotkey) out.hotkey = raw.hotkey;
   if (isOneOf(APP_MODES, raw.mode)) out.mode = raw.mode;
   if (isOneOf(SAVED_SORTS, raw.savedSort)) out.savedSort = raw.savedSort;
+  if (isOneOf(DIRECTIONS, raw.direction)) out.direction = raw.direction;
+  if (typeof raw.translateHotkey === 'string' && raw.translateHotkey) out.translateHotkey = raw.translateHotkey;
   return out;
 }
 
@@ -95,12 +99,16 @@ export class SettingsStore {
   }
 }
 
+/** Chinese words live in saved.json (as before); the English (mirror mode) list in saved-en.json. */
 export class SavedStore {
   private readonly file: JsonFile<SavedItem[]>;
   private items: SavedItem[];
 
-  constructor(dir: string) {
-    this.file = new JsonFile(path.join(dir, 'saved.json'), () => [], isSavedList);
+  constructor(
+    dir: string,
+    private readonly lang: Lang = 'zh',
+  ) {
+    this.file = new JsonFile(path.join(dir, lang === 'zh' ? 'saved.json' : 'saved-en.json'), () => [], isSavedList);
     this.items = this.file.read();
   }
 
@@ -147,6 +155,7 @@ export class SavedStore {
     const rows = this.list().map((i) =>
       [i.hanzi, i.pinyin, i.translation, i.note, new Date(i.addedAt).toISOString().slice(0, 10)].map(esc).join(','),
     );
-    return ['hanzi,pinyin,translation,note,added', ...rows].join('\n') + '\n';
+    const header = this.lang === 'zh' ? 'hanzi,pinyin,translation,note,added' : 'word,phonetic,chinese,note,added';
+    return [header, ...rows].join('\n') + '\n';
   }
 }

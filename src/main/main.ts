@@ -14,10 +14,19 @@ import {
   shell,
   Tray,
 } from 'electron';
-import { canTranslate, type AppMode, type IncomingSource, type SavedItem, type Settings } from '../shared/types';
-import { HOTKEY_CHOICES, hotkeyLabel as formatHotkey } from '../shared/hotkey';
+import { canTranslate, type AppMode, type IncomingSource, type Lang, type SavedItem, type Settings, type Voice } from '../shared/types';
+import {
+  doubleTapModifier,
+  HOTKEY_CHOICES,
+  hotkeyLabel as formatHotkey,
+  TRANSLATE_HOTKEY_CHOICES,
+  translateHotkeyLabel,
+  translateHotkeyMenuLabel,
+} from '../shared/hotkey';
+import { DoubleTapWatcher } from './double-tap';
 import { ClipboardWatcher, grabSelection, hasAccessibility, MAX_LEN } from './capture';
-import { Dictionary, translate } from './lookup';
+import { EnglishDictionary } from './english';
+import { detectLang, Dictionary, translate, type Direction } from './lookup';
 import { SelectionWatcher } from './selection';
 import { speak } from './speech';
 import { SavedStore, SettingsStore } from './storage';
@@ -28,10 +37,15 @@ if (!app.requestSingleInstanceLock()) app.exit(0);
 let win: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let dict: Dictionary | null = null;
+let english: EnglishDictionary | null = null;
 let settings: SettingsStore;
-let saved: SavedStore;
+/** One saved list per language being learned. */
+let saved: Record<Lang, SavedStore>;
 let watcher: ClipboardWatcher;
 let selection: SelectionWatcher;
+let doubleTap: DoubleTapWatcher;
+/** The tab the renderer is showing. */
+let currentView = 'lookup';
 let dialogOpen = false;
 
 /** bin/ and data/ sit in the project during development and in Contents/Resources once packaged. */
@@ -48,6 +62,18 @@ function getDict(): Dictionary {
     notice('The dictionary file is missing, so word meanings are unavailable. Run npm install to download it.', 'dictionary missing');
   }
   return dict;
+}
+
+/** Without the English word list, English lookups still get the online translation; 音标 and word meanings are empty. */
+function getEnglish(): EnglishDictionary {
+  if (english) return english;
+  try {
+    english = new EnglishDictionary(resourcePath('data', 'processed', 'english.tsv'));
+  } catch {
+    english = new EnglishDictionary();
+    notice('The English word list is missing, so 音标 and word meanings are unavailable. Run npm install to build it.', 'English list missing');
+  }
+  return english;
 }
 const isHidden = () => settings.get().mode === 'hidden';
 const hotkeyLabel = () => formatHotkey(settings.get().hotkey);
@@ -157,7 +183,7 @@ function createWindow(): BrowserWindow {
   w.on('close', (e) => {
     if (!quitting) {
       e.preventDefault();
-      w.hide();
+      putAway();
     }
   });
 
@@ -173,9 +199,11 @@ function applyAlwaysOnTop(w: BrowserWindow, onTop: boolean): void {
   w.setVisibleOnAllWorkspaces(onTop, { visibleOnFullScreen: true });
 }
 
-/** Card mode: show without stealing focus from what you're reading. */
+/** Card and strip: show without stealing focus from what you're reading. They're never hidden in those modes. */
 function showCard(): void {
-  if (win && !win.isVisible()) win.showInactive();
+  if (!win) return;
+  if (app.isHidden()) app.show();
+  if (!win.isVisible()) win.showInactive();
 }
 
 /** Hidden mode: open at the cursor and take focus so Esc / clicking away dismisses it. */
@@ -185,6 +213,15 @@ function showPopup(): void {
   app.focus({ steal: true });
   win.show();
   win.focus();
+}
+
+/**
+ * ✕ / closing the window. There's no hidden card or strip: putting either away switches to hidden
+ * mode, and in hidden mode it closes the popup.
+ */
+function putAway(): void {
+  if (isHidden()) hidePopup();
+  else updateSettings({ mode: 'hidden' });
 }
 
 function hidePopup(): void {
@@ -227,8 +264,6 @@ function sendIncoming(text: string, source: IncomingSource): void {
     if (source === 'clipboard') return; // hidden mode only reacts to the hotkey
     showPopup();
   } else {
-    // A closed card stays closed: copying text doesn't bring it back, only the hotkey or the 汉 menu does.
-    if (source === 'clipboard' && !win?.isVisible()) return;
     showCard();
   }
   sendToRenderer('incoming-text', text, source);
@@ -266,6 +301,11 @@ function notice(message: string, short = message): void {
 
 function updateSettings(patch: Partial<Settings>): Settings {
   const prev = settings.get();
+  if (patch.translateHotkey && patch.translateHotkey !== prev.translateHotkey && !applyTranslateHotkey(patch.translateHotkey)) {
+    applyTranslateHotkey(prev.translateHotkey);
+    notice(`${translateHotkeyLabel(patch.translateHotkey)} is used by another app.`, 'hotkey unavailable');
+    patch = { ...patch, translateHotkey: prev.translateHotkey };
+  }
   if (patch.hotkey && !setHotkey(patch.hotkey)) patch = { ...patch, hotkey: prev.hotkey };
   const next = settings.set(patch);
   if (patch.watchClipboard !== undefined) {
@@ -300,7 +340,7 @@ async function onHotkey(): Promise<void> {
   grabbing = true;
   try {
     // Hidden mode already knows the highlighted text; otherwise (or in apps that don't expose it) copy it.
-    const highlighted = isHidden() && selection.current;
+    const highlighted = isHidden() && detectLang(selection.current) ? selection.current : '';
     if (highlighted) {
       sendIncoming(highlighted, 'hotkey');
       return;
@@ -309,7 +349,7 @@ async function onHotkey(): Promise<void> {
     if (grabbed.status === 'text') sendIncoming(grabbed.text, 'hotkey');
     else if (grabbed.status === 'too-long') notice(`That selection is too long. Select ${MAX_LEN} characters or fewer.`, 'selection too long');
     else if (grabbed.status === 'helper-missing') notice('The selection helper is missing. Install Xcode Command Line Tools and rebuild.', 'helper missing');
-    else notice('No Chinese text selected.', 'no Chinese selected');
+    else notice('No Chinese or English text selected. 没有选中中文或英文。', 'nothing to look up');
   } catch {
     notice('Could not copy the selection. Check the Accessibility permission.', 'could not read selection');
   } finally {
@@ -341,9 +381,60 @@ function setHotkey(hotkey: string): boolean {
   return true;
 }
 
+// ---- translate shortcut (EN→中) -----------------------------------------------------------------
+
+/** Opens EN→中 with its text box focused; pressing it again while it's in front puts it away. */
+function onTranslateHotkey(): void {
+  if (!win) return;
+  if (win.isVisible() && win.isFocused() && currentView === 'translate') {
+    dismissTranslate();
+    return;
+  }
+  // The strip has no room for the 文A tab, so typing to translate brings back the card.
+  if (settings.get().mode === 'strip') updateSettings({ mode: 'card' });
+  if (isHidden()) {
+    showPopup();
+  } else {
+    if (app.isHidden()) app.show();
+    app.focus({ steal: true });
+    win.show();
+    win.focus();
+  }
+  sendToRenderer('open-translate');
+}
+
+/** Hands focus back to the app you were in. In card mode the card stays on screen. */
+function dismissTranslate(): void {
+  if (!win) return;
+  if (isHidden()) return hidePopup();
+  app.hide(); // returns focus to the previous app…
+  app.show(); // …and brings the card back without focusing it
+}
+
+let translateAccelerator: string | null = null;
+function applyTranslateHotkey(hotkey: string): boolean {
+  doubleTap.stop();
+  if (translateAccelerator) globalShortcut.unregister(translateAccelerator);
+  translateAccelerator = null;
+  if (hotkey === 'Off') return true;
+  const modifier = doubleTapModifier(hotkey);
+  if (modifier) {
+    if (!hasAccessibility(false)) hasAccessibility(true); // the key watcher needs it too
+    doubleTap.start(modifier);
+    return true;
+  }
+  try {
+    if (!globalShortcut.register(hotkey, onTranslateHotkey)) return false;
+    translateAccelerator = hotkey;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 // ---- tray ---------------------------------------------------------------------------------------
 
-/** In hidden mode the menu bar hints at the hotkey whenever Chinese text is highlighted. */
+/** In hidden mode the menu bar hints at the hotkey whenever Chinese or English text is highlighted. */
 function updateTrayTitle(): void {
   if (!tray) return;
   const hint = trayFlash || (isHidden() && selection.current ? hotkeyLabel() : '');
@@ -354,17 +445,28 @@ function rebuildTrayMenu(): void {
   if (!tray) return;
   const s = settings.get();
   const hidden = s.mode === 'hidden';
-  const windowName = s.mode === 'strip' ? 'strip' : 'card';
   const layouts: Array<{ mode: AppMode; label: string; sublabel?: string }> = [
     { mode: 'card', label: 'Floating card' },
     { mode: 'strip', label: 'Bottom strip', sublabel: 'A wide bar along the bottom of the screen' },
-    { mode: 'hidden', label: 'Hidden', sublabel: `No window — highlight Chinese, press ${hotkeyLabel()}` },
+    { mode: 'hidden', label: 'Hidden', sublabel: `No window — highlight Chinese or English, press ${hotkeyLabel()}` },
   ];
   tray.setContextMenu(
     Menu.buildFromTemplate([
-      hidden
-        ? { label: 'Show card', click: () => updateSettings({ mode: 'card' }) }
-        : { label: `${win?.isVisible() ? 'Hide' : 'Show'} ${windowName}`, click: () => toggleCard() },
+      ...(hidden ? [{ label: 'Show card', click: () => updateSettings({ mode: 'card' }) }] : []),
+      {
+        label: 'Learning Chinese (中→EN)',
+        sublabel: 'Switches by itself when you copy or highlight Chinese',
+        type: 'radio',
+        checked: s.direction === 'zh-en',
+        click: () => updateSettings({ direction: 'zh-en' }),
+      },
+      {
+        label: '学英语 (EN→中)',
+        sublabel: '复制或选中英文时自动切换',
+        type: 'radio',
+        checked: s.direction === 'en-zh',
+        click: () => updateSettings({ direction: 'en-zh' }),
+      },
       { type: 'separator' },
       ...layouts.map(({ mode, label, sublabel }) => ({
         label,
@@ -394,17 +496,21 @@ function rebuildTrayMenu(): void {
           click: () => updateSettings({ hotkey }),
         })),
       },
+      {
+        label: 'Translate shortcut (EN→中)',
+        sublabel: doubleTapModifier(s.translateHotkey) && !doubleTap.permitted ? 'Needs Accessibility permission' : undefined,
+        submenu: TRANSLATE_HOTKEY_CHOICES.map((translateHotkey) => ({
+          label: translateHotkeyMenuLabel(translateHotkey),
+          type: 'radio' as const,
+          checked: translateHotkey === s.translateHotkey,
+          click: () => updateSettings({ translateHotkey }),
+        })),
+      },
       { label: 'Open Accessibility settings…', click: () => void shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility') },
       { type: 'separator' },
       { label: 'Quit Hanzi Buddy', click: () => app.quit() },
     ]),
   );
-}
-
-function toggleCard(): void {
-  if (!win) return;
-  if (win.isVisible()) win.hide();
-  else win.show(); // the window's show/hide events rebuild the tray menu
 }
 
 function createTray(): void {
@@ -417,45 +523,49 @@ function createTray(): void {
 // ---- IPC ----------------------------------------------------------------------------------------
 
 function registerIpc(): void {
-  ipcMain.handle('lookup', (_e, text: string) => getDict().lookup(text));
+  ipcMain.handle('lookup', (_e, text: string) => (detectLang(text) === 'en' ? getEnglish().lookup(text) : getDict().lookup(text)));
   ipcMain.handle('char-details', (_e, char: string, contextPinyin: string) => getDict().charDetails(char, contextPinyin));
   // net.fetch uses Chromium's network stack.
-  ipcMain.handle('translate', (_e, text: string) => {
-    if (!canTranslate(settings.get())) return null;
-    return translate(text, (url, init) => net.fetch(url, init));
-  });
-  ipcMain.handle('speak', (_e, text: string, slow: boolean) => speak(text, slow));
+  const online = (text: string, direction: Direction) =>
+    canTranslate(settings.get()) ? translate(text, (url, init) => net.fetch(url, init), direction) : null;
+  ipcMain.handle('translate', (_e, text: string) => online(text, 'zh-en'));
+  ipcMain.handle('translate:en-zh', (_e, text: string) => online(text, 'en-zh'));
+  ipcMain.handle('search-english', (_e, text: string) => getDict().english(text));
+  ipcMain.handle('search-chinese', (_e, text: string) => getEnglish().chinese(text));
+  ipcMain.handle('speak', (_e, text: string, slow: boolean, voice: Voice) => speak(text, slow, voice));
   ipcMain.handle('copy-text', (_e, text: string) => {
     watcher.markSeen(text);
     return clipboard.writeText(text);
   });
 
-  ipcMain.handle('saved:list', () => saved.list());
-  ipcMain.handle('saved:add', (_e, item: Pick<SavedItem, 'hanzi' | 'pinyin' | 'translation'>) => saved.add(item));
-  ipcMain.handle('saved:update', (_e, id: string, patch: Partial<SavedItem>) => saved.update(id, patch));
-  ipcMain.handle('saved:remove', (_e, id: string) => saved.remove(id));
-  ipcMain.handle('saved:export', async () => {
+  const store = (lang: Lang) => saved[lang === 'en' ? 'en' : 'zh'];
+  ipcMain.handle('saved:list', (_e, lang: Lang) => store(lang).list());
+  ipcMain.handle('saved:add', (_e, lang: Lang, item: Pick<SavedItem, 'hanzi' | 'pinyin' | 'translation'>) => store(lang).add(item));
+  ipcMain.handle('saved:update', (_e, lang: Lang, id: string, patch: Partial<SavedItem>) => store(lang).update(id, patch));
+  ipcMain.handle('saved:remove', (_e, lang: Lang, id: string) => store(lang).remove(id));
+  ipcMain.handle('saved:export', async (_e, lang: Lang) => {
     const opts = {
-      defaultPath: path.join(app.getPath('downloads'), 'hanzi-buddy-words.csv'),
+      defaultPath: path.join(app.getPath('downloads'), lang === 'en' ? 'hanzi-buddy-english-words.csv' : 'hanzi-buddy-words.csv'),
       filters: [{ name: 'CSV', extensions: ['csv'] }],
     };
     dialogOpen = true; // don't auto-hide the popup while the save dialog has focus
     try {
       const { canceled, filePath } = win ? await dialog.showSaveDialog(win, opts) : await dialog.showSaveDialog(opts);
       if (canceled || !filePath) return null;
-      writeFileSync(filePath, '﻿' + saved.toCsv()); // BOM so Excel reads UTF-8 Chinese correctly
+      writeFileSync(filePath, '﻿' + store(lang).toCsv()); // BOM so Excel reads UTF-8 Chinese correctly
       return filePath;
     } finally {
       dialogOpen = false;
     }
   });
 
+  ipcMain.on('view', (_e, view: string) => {
+    currentView = view;
+  });
+  ipcMain.handle('translate:dismiss', () => dismissTranslate());
   ipcMain.handle('settings:get', () => settings.get());
   ipcMain.handle('settings:set', (_e, patch: Partial<Settings>) => updateSettings(patch));
-  ipcMain.handle('window:hide', () => {
-    if (isHidden()) hidePopup();
-    else win?.hide();
-  });
+  ipcMain.handle('window:hide', () => putAway());
 }
 
 // ---- lifecycle ----------------------------------------------------------------------------------
@@ -467,6 +577,7 @@ app.on('before-quit', () => {
 app.on('will-quit', () => {
   globalShortcut.unregisterAll();
   selection?.stop();
+  doubleTap?.stop();
 });
 app.on('second-instance', () => (isHidden() ? showPopup() : win?.show()));
 app.on('window-all-closed', () => {
@@ -477,9 +588,10 @@ void app.whenReady().then(() => {
   app.dock?.hide();
   const dir = app.getPath('userData');
   settings = new SettingsStore(dir);
-  saved = new SavedStore(dir);
+  saved = { zh: new SavedStore(dir, 'zh'), en: new SavedStore(dir, 'en') };
   watcher = new ClipboardWatcher((text) => sendIncoming(text, 'clipboard'));
   selection = new SelectionWatcher(resourcePath('bin', 'selection-watcher'), updateTrayTitle);
+  doubleTap = new DoubleTapWatcher(resourcePath('bin', 'modifier-tap'), onTranslateHotkey);
 
   registerIpc();
   win = createWindow();
@@ -487,7 +599,13 @@ void app.whenReady().then(() => {
   win.on('hide', rebuildTrayMenu);
   createTray();
   setHotkey(settings.get().hotkey);
+  if (!applyTranslateHotkey(settings.get().translateHotkey)) {
+    notice(`${translateHotkeyLabel(settings.get().translateHotkey)} is used by another app. Pick another translate shortcut in the 汉 menu.`, 'hotkey unavailable');
+  }
   if (settings.get().watchClipboard) watcher.start();
   if (isHidden()) selection.start();
-  setTimeout(getDict, 50); // warm the dictionary (~200ms) after the window is up
+  setTimeout(() => {
+    getDict(); // warm the dictionaries (~200ms each) after the window is up
+    getEnglish();
+  }, 50);
 });
