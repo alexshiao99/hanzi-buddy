@@ -14,7 +14,7 @@ import {
   shell,
   Tray,
 } from 'electron';
-import type { AppMode, IncomingSource, Lang, SavedItem, Settings, Voice } from '../shared/types';
+import { canTranslate, type AppMode, type IncomingSource, type Lang, type SavedItem, type Settings, type Voice } from '../shared/types';
 import {
   doubleTapModifier,
   HOTKEY_CHOICES,
@@ -24,14 +24,15 @@ import {
   translateHotkeyMenuLabel,
 } from '../shared/hotkey';
 import { DoubleTapWatcher } from './double-tap';
-import { ClipboardWatcher, grabSelection, hasAccessibility } from './capture';
+import { ClipboardWatcher, grabSelection, hasAccessibility, MAX_LEN } from './capture';
 import { EnglishDictionary } from './english';
 import { detectLang, Dictionary, translate, type Direction } from './lookup';
 import { SelectionWatcher } from './selection';
 import { speak } from './speech';
 import { SavedStore, SettingsStore } from './storage';
 
-if (!app.requestSingleInstanceLock()) app.quit();
+// Exit at once (app.quit() is async and would let this copy start up first); the running one gets 'second-instance'.
+if (!app.requestSingleInstanceLock()) app.exit(0);
 
 let win: BrowserWindow | null = null;
 let tray: Tray | null = null;
@@ -78,11 +79,17 @@ const isHidden = () => settings.get().mode === 'hidden';
 const hotkeyLabel = () => formatHotkey(settings.get().hotkey);
 
 // ---- window placement ---------------------------------------------------------------------------
-// One window serves both modes. Placement is kept here so another layout (e.g. a bottom-of-screen
-// strip) can be added later as a new mode.
+// One window serves every mode; only its placement and size change.
 
 const CARD_SIZE = { width: 400, height: 420 };
 const POPUP_SIZE = { width: 380, height: 360 };
+const STRIP_HEIGHT = 140;
+const STRIP_MAX_WIDTH = 1200;
+const MIN_SIZE: Record<AppMode, [width: number, height: number]> = {
+  card: [330, 170],
+  strip: [520, 96],
+  hidden: [330, 170],
+};
 
 function cardBounds() {
   const saved = settings.get().bounds;
@@ -101,6 +108,23 @@ function cardBounds() {
   };
 }
 
+/** Docked along the bottom of the main screen, centered. */
+function stripBounds() {
+  const area = screen.getPrimaryDisplay().workArea;
+  const width = Math.min(area.width - 48, STRIP_MAX_WIDTH);
+  return {
+    width,
+    height: STRIP_HEIGHT,
+    x: area.x + Math.round((area.width - width) / 2),
+    y: area.y + area.height - STRIP_HEIGHT - 12,
+  };
+}
+
+function boundsFor(mode: AppMode) {
+  if (mode === 'hidden') return popupBounds();
+  return mode === 'strip' ? stripBounds() : cardBounds();
+}
+
 /** Just below the mouse pointer, flipped above it / clamped so it stays on screen. */
 function popupBounds() {
   const cursor = screen.getCursorScreenPoint();
@@ -115,10 +139,12 @@ function popupBounds() {
 }
 
 function createWindow(): BrowserWindow {
+  const { mode } = settings.get();
+  const [minWidth, minHeight] = MIN_SIZE[mode];
   const w = new BrowserWindow({
-    ...(isHidden() ? popupBounds() : cardBounds()),
-    minWidth: 330,
-    minHeight: 170,
+    ...boundsFor(mode),
+    minWidth,
+    minHeight,
     frame: false,
     transparent: true,
     resizable: true,
@@ -138,10 +164,10 @@ function createWindow(): BrowserWindow {
     if (!isHidden()) w.showInactive();
   });
 
-  // Only the card's position is remembered; the popup always opens at the cursor.
+  // Only the card's position is remembered; the strip docks and the popup opens at the cursor.
   let saveTimer: NodeJS.Timeout | undefined;
   const saveBounds = () => {
-    if (isHidden()) return;
+    if (settings.get().mode !== 'card') return;
     clearTimeout(saveTimer);
     saveTimer = setTimeout(() => settings.set({ bounds: w.getBounds() }), 400);
   };
@@ -173,7 +199,7 @@ function applyAlwaysOnTop(w: BrowserWindow, onTop: boolean): void {
   w.setVisibleOnAllWorkspaces(onTop, { visibleOnFullScreen: true });
 }
 
-/** Card mode: show without stealing focus from what you're reading. The card is never hidden in card mode. */
+/** Card and strip: show without stealing focus from what you're reading. They're never hidden in those modes. */
 function showCard(): void {
   if (!win) return;
   if (app.isHidden()) app.show();
@@ -190,8 +216,8 @@ function showPopup(): void {
 }
 
 /**
- * ✕ / closing the window. There's no hidden card: putting the card away switches to hidden mode,
- * and in hidden mode it closes the popup.
+ * ✕ / closing the window. There's no hidden card or strip: putting either away switches to hidden
+ * mode, and in hidden mode it closes the popup.
  */
 function putAway(): void {
   if (isHidden()) hidePopup();
@@ -206,16 +232,18 @@ function hidePopup(): void {
 
 function applyMode(mode: AppMode): void {
   if (!win) return;
+  win.setMinimumSize(...MIN_SIZE[mode]); // before resizing, so a smaller mode isn't held at the old minimum
   if (mode === 'hidden') {
-    if (!hasAccessibility(false)) hasAccessibility(true);
+    hasAccessibility(true); // prompts only if not yet allowed
     selection.start();
     applyAlwaysOnTop(win, true);
     hidePopup();
   } else {
     selection.stop();
+    trayFlash = ''; // the card shows notices itself
     if (app.isHidden()) app.show(); // the popup hides the whole app, and a hidden app can't show windows
     applyAlwaysOnTop(win, settings.get().alwaysOnTop);
-    win.setBounds(cardBounds());
+    win.setBounds(boundsFor(mode));
     win.showInactive();
   }
   updateTrayTitle();
@@ -253,13 +281,18 @@ function snapshot(): void {
   }, 2500);
 }
 
+let trayFlash = '';
 let flashTimer: NodeJS.Timeout | undefined;
 /** In card mode notices appear as a toast; in hidden mode they flash briefly in the menu bar. */
 function notice(message: string, short = message): void {
   if (isHidden()) {
-    tray?.setTitle(`汉 ${short}`);
+    trayFlash = short;
+    updateTrayTitle();
     clearTimeout(flashTimer);
-    flashTimer = setTimeout(updateTrayTitle, 2500);
+    flashTimer = setTimeout(() => {
+      trayFlash = '';
+      updateTrayTitle();
+    }, 2500);
     return;
   }
   showCard();
@@ -268,24 +301,19 @@ function notice(message: string, short = message): void {
 
 function updateSettings(patch: Partial<Settings>): Settings {
   const prev = settings.get();
-  const prevMode = prev.mode;
   if (patch.translateHotkey && patch.translateHotkey !== prev.translateHotkey && !applyTranslateHotkey(patch.translateHotkey)) {
     applyTranslateHotkey(prev.translateHotkey);
     notice(`${translateHotkeyLabel(patch.translateHotkey)} is used by another app.`, 'hotkey unavailable');
     patch = { ...patch, translateHotkey: prev.translateHotkey };
   }
-  if (patch.hotkey && patch.hotkey !== prev.hotkey && !registerHotkey(patch.hotkey)) {
-    registerHotkey(prev.hotkey);
-    notice(`${formatHotkey(patch.hotkey)} is used by another app. Keeping ${formatHotkey(prev.hotkey)}.`, 'hotkey unavailable');
-    patch = { ...patch, hotkey: prev.hotkey };
-  }
+  if (patch.hotkey && !setHotkey(patch.hotkey)) patch = { ...patch, hotkey: prev.hotkey };
   const next = settings.set(patch);
   if (patch.watchClipboard !== undefined) {
     if (next.watchClipboard) watcher.start();
     else watcher.stop();
   }
   if (patch.alwaysOnTop !== undefined && win && !isHidden()) applyAlwaysOnTop(win, next.alwaysOnTop);
-  if (next.mode !== prevMode) applyMode(next.mode);
+  if (next.mode !== prev.mode) applyMode(next.mode);
   sendToRenderer('settings', next);
   rebuildTrayMenu();
   return next;
@@ -301,8 +329,8 @@ async function onHotkey(): Promise<void> {
     hidePopup();
     return;
   }
-  if (!hasAccessibility(false)) {
-    hasAccessibility(true); // shows the macOS permission prompt
+  if (!hasAccessibility(true)) {
+    // macOS has just shown its permission prompt
     notice(
       'To grab highlighted text, allow this app in System Settings → Privacy & Security → Accessibility, then try again.',
       'needs Accessibility permission',
@@ -319,7 +347,7 @@ async function onHotkey(): Promise<void> {
     }
     const grabbed = await grabSelection(resourcePath('bin', 'clipboard-grab'), watcher);
     if (grabbed.status === 'text') sendIncoming(grabbed.text, 'hotkey');
-    else if (grabbed.status === 'too-long') notice('That selection is too long. Select 300 characters or fewer.', 'selection too long');
+    else if (grabbed.status === 'too-long') notice(`That selection is too long. Select ${MAX_LEN} characters or fewer.`, 'selection too long');
     else if (grabbed.status === 'helper-missing') notice('The selection helper is missing. Install Xcode Command Line Tools and rebuild.', 'helper missing');
     else notice('No Chinese or English text selected. 没有选中中文或英文。', 'nothing to look up');
   } catch {
@@ -329,17 +357,28 @@ async function onHotkey(): Promise<void> {
   }
 }
 
-let lookupAccelerator: string | null = null;
-function registerHotkey(hotkey: string): boolean {
-  if (lookupAccelerator) globalShortcut.unregister(lookupAccelerator);
-  lookupAccelerator = null;
+let activeHotkey: string | null = null;
+
+/**
+ * Switches the global hotkey. The new one is registered before the old one is released, so a hotkey
+ * that's taken (or not a valid accelerator) leaves the working one in place.
+ */
+function setHotkey(hotkey: string): boolean {
+  if (hotkey === activeHotkey) return true;
+  let ok = false;
   try {
-    if (!globalShortcut.register(hotkey, () => void onHotkey())) return false;
-    lookupAccelerator = hotkey;
-    return true;
+    ok = globalShortcut.register(hotkey, () => void onHotkey());
   } catch {
-    return false; // not a valid accelerator (hand-edited settings)
+    // not a valid accelerator (hand-edited settings)
   }
+  if (!ok) {
+    const fallback = activeHotkey ? `Keeping ${formatHotkey(activeHotkey)}.` : 'Pick another hotkey in the 汉 menu.';
+    notice(`${formatHotkey(hotkey)} is used by another app. ${fallback}`, 'hotkey unavailable');
+    return false;
+  }
+  if (activeHotkey) globalShortcut.unregister(activeHotkey);
+  activeHotkey = hotkey;
+  return true;
 }
 
 // ---- translate shortcut (EN→中) -----------------------------------------------------------------
@@ -351,6 +390,8 @@ function onTranslateHotkey(): void {
     dismissTranslate();
     return;
   }
+  // The strip has no room for the 文A tab, so typing to translate brings back the card.
+  if (settings.get().mode === 'strip') updateSettings({ mode: 'card' });
   if (isHidden()) {
     showPopup();
   } else {
@@ -396,13 +437,19 @@ function applyTranslateHotkey(hotkey: string): boolean {
 /** In hidden mode the menu bar hints at the hotkey whenever Chinese or English text is highlighted. */
 function updateTrayTitle(): void {
   if (!tray) return;
-  tray.setTitle(isHidden() && selection.current ? `汉 ${hotkeyLabel()}` : '汉');
+  const hint = trayFlash || (isHidden() && selection.current ? hotkeyLabel() : '');
+  tray.setTitle(hint ? `汉 ${hint}` : '汉');
 }
 
 function rebuildTrayMenu(): void {
   if (!tray) return;
   const s = settings.get();
   const hidden = s.mode === 'hidden';
+  const layouts: Array<{ mode: AppMode; label: string; sublabel?: string }> = [
+    { mode: 'card', label: 'Floating card' },
+    { mode: 'strip', label: 'Bottom strip', sublabel: 'A wide bar along the bottom of the screen' },
+    { mode: 'hidden', label: 'Hidden', sublabel: `No window — highlight Chinese or English, press ${hotkeyLabel()}` },
+  ];
   tray.setContextMenu(
     Menu.buildFromTemplate([
       ...(hidden ? [{ label: 'Show card', click: () => updateSettings({ mode: 'card' }) }] : []),
@@ -421,13 +468,13 @@ function rebuildTrayMenu(): void {
         click: () => updateSettings({ direction: 'en-zh' }),
       },
       { type: 'separator' },
-      {
-        label: 'Hidden mode',
-        sublabel: `No window — highlight Chinese or English, press ${hotkeyLabel()}`,
-        type: 'checkbox',
-        checked: hidden,
-        click: (i) => updateSettings({ mode: i.checked ? 'hidden' : 'card' }),
-      },
+      ...layouts.map(({ mode, label, sublabel }) => ({
+        label,
+        sublabel,
+        type: 'radio' as const,
+        checked: s.mode === mode,
+        click: () => updateSettings({ mode }),
+      })),
       { type: 'separator' },
       { label: 'Watch clipboard', type: 'checkbox', checked: s.watchClipboard, enabled: !hidden, click: (i) => updateSettings({ watchClipboard: i.checked }) },
       { label: 'Always on top', type: 'checkbox', checked: s.alwaysOnTop, enabled: !hidden, click: (i) => updateSettings({ alwaysOnTop: i.checked }) },
@@ -436,7 +483,7 @@ function rebuildTrayMenu(): void {
         label: 'Online translation',
         sublabel: 'Sends looked-up text to Google Translate and MyMemory',
         type: 'checkbox',
-        checked: s.onlineTranslation && s.translationNoticeSeen,
+        checked: canTranslate(s),
         click: (i) => updateSettings({ onlineTranslation: i.checked, translationNoticeSeen: true }),
       },
       { type: 'separator' },
@@ -477,12 +524,10 @@ function createTray(): void {
 
 function registerIpc(): void {
   ipcMain.handle('lookup', (_e, text: string) => (detectLang(text) === 'en' ? getEnglish().lookup(text) : getDict().lookup(text)));
+  ipcMain.handle('char-details', (_e, char: string, contextPinyin: string) => getDict().charDetails(char, contextPinyin));
   // net.fetch uses Chromium's network stack.
-  const online = (text: string, direction: Direction) => {
-    const { onlineTranslation, translationNoticeSeen } = settings.get();
-    if (!onlineTranslation || !translationNoticeSeen) return null;
-    return translate(text, (url, init) => net.fetch(url, init), direction);
-  };
+  const online = (text: string, direction: Direction) =>
+    canTranslate(settings.get()) ? translate(text, (url, init) => net.fetch(url, init), direction) : null;
   ipcMain.handle('translate', (_e, text: string) => online(text, 'zh-en'));
   ipcMain.handle('translate:en-zh', (_e, text: string) => online(text, 'en-zh'));
   ipcMain.handle('search-english', (_e, text: string) => getDict().english(text));
@@ -553,10 +598,7 @@ void app.whenReady().then(() => {
   win.on('show', rebuildTrayMenu);
   win.on('hide', rebuildTrayMenu);
   createTray();
-  const { hotkey } = settings.get();
-  if (!registerHotkey(hotkey)) {
-    notice(`${formatHotkey(hotkey)} is used by another app. Pick another hotkey in the 汉 menu.`, 'hotkey unavailable');
-  }
+  setHotkey(settings.get().hotkey);
   if (!applyTranslateHotkey(settings.get().translateHotkey)) {
     notice(`${translateHotkeyLabel(settings.get().translateHotkey)} is used by another app. Pick another translate shortcut in the 汉 menu.`, 'hotkey unavailable');
   }

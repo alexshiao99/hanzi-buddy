@@ -23,6 +23,7 @@ const STRINGS = {
   closePopup: { zh: 'Close (Esc)', en: '关闭（Esc）' },
   closeCard: { zh: 'Close: switches to hidden mode (highlight text, press {0})', en: '关闭：切换到隐藏模式（选中文字后按 {0}）' },
   modeToCard: { zh: 'Switch back to the floating card', en: '切换回浮动卡片' },
+  modeToStrip: { zh: 'Switch to a bar along the bottom of the screen', en: '切换为屏幕底部的横条' },
   modeToHidden: { zh: 'Hidden mode: no window. Highlight text anywhere and press {0} for a popup.', en: '隐藏模式：不显示窗口。在任何地方选中文字，按 {0} 弹出。' },
 
   // first-run notice
@@ -106,7 +107,7 @@ const STRINGS = {
   // review
   reviewEmpty: { zh: 'Save a few words first, then review them here.', en: '先收藏几个单词，再来这里复习。' },
   reviewStats: { zh: '{0} saved · {1} reviewed this session', en: '已收藏 {0} 个 · 本次复习 {1} 个' },
-  reviewPrompt: { zh: 'tap to reveal', en: '点击显示答案' },
+  reviewPrompt: { zh: 'click or press Space', en: '点击或按空格显示答案' },
   reviewCardTitle: { zh: 'Click or press Space to reveal', en: '点击或按空格键显示答案' },
   again: { zh: 'Again', en: '再来' },
   gotIt: { zh: 'Got it', en: '记住了' },

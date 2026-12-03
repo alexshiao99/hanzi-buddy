@@ -3,6 +3,7 @@ import type { HanziApi } from '../shared/types';
 
 const api: HanziApi = {
   lookup: (text) => ipcRenderer.invoke('lookup', text),
+  charDetails: (char, contextPinyin) => ipcRenderer.invoke('char-details', char, contextPinyin),
   translate: (text) => ipcRenderer.invoke('translate', text),
   translateToChinese: (text) => ipcRenderer.invoke('translate:en-zh', text),
   searchEnglish: (text) => ipcRenderer.invoke('search-english', text),

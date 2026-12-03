@@ -1,9 +1,11 @@
 # Hanzi Buddy 汉
 
-A small floating, always-on-top macOS card for learning a language from whatever you're reading. It works both ways and picks the direction by itself:
+A small always-on-top macOS helper for learning a language from whatever you're reading. It works both ways and picks the direction by itself:
 
-- **Learning Chinese (中→EN).** Copy or highlight Chinese and you get tone-colored pinyin, an English translation, word-by-word meanings, read-aloud, and a saved list with flashcard review.
+- **Learning Chinese (中→EN).** Copy or highlight Chinese and you get tone-colored pinyin, an English translation, word-by-word meanings, details for each character, read-aloud, and a saved list with flashcard review.
 - **学英语 (EN→中).** The mirror for Chinese speakers learning English. Copy or highlight English and you get British and American 音标 (in the modern IPA of today's textbooks) above each word, a Chinese translation, word-by-word Chinese meanings, British and American read-aloud, and its own saved list and review. The UI is in Chinese.
+
+It can sit on screen as a floating card or a bar along the bottom, or stay hidden until you press the hotkey (see [Layouts](#layouts)).
 
 <p>
   <img src="docs/screenshots/lookup.png" width="300" alt="Learning Chinese: tone-colored pinyin over each character, the English translation, and word-by-word meanings">
@@ -18,9 +20,9 @@ npm install        # also downloads the dictionaries into data/ (see "Data" belo
 npm start          # builds and launches
 ```
 
-The app lives in the menu bar as **汉** (no Dock icon). The card is always either on screen or in hidden mode: closing it (✕) switches to hidden mode. Bring it back with **▣** in the popup or **Show card** in the 汉 menu, or quit from there.
+The app lives in the menu bar as **汉** (no Dock icon). The card is always either on screen or in hidden mode: closing the card or strip (✕) switches to hidden mode. Bring it back with **▣** in the popup or **Show card** in the 汉 menu, or quit from there.
 
-The tabs are icons (hover for a tooltip): 🔍 Lookup · 文A Translate (type the language you know) · ☆ Saved (with a count) · ▭ Review flashcards. On the right of the header: the mode (**中→EN** / **EN→中**), ● clipboard watching, ⇡ always on top, and ✕.
+The tabs are icons (hover for a tooltip): 🔍 Lookup · 文A Translate (type the language you know) · ☆ Saved (with a count) · ▭ Review flashcards. On the right of the header: the layout button, the mode (**中→EN** / **EN→中**), ● clipboard watching, ⇡ always on top, and ✕.
 
 ## Two modes, chosen by what you select
 
@@ -33,6 +35,7 @@ Copy or highlight Chinese and the card switches to Learning Chinese. Copy or hig
 | Phrase line | `wǒ xǐhuan hē kāfēi` | `英 /aɪ laɪk ˈkɒfi/` and `美 /aɪ laɪk ˈkɑːfi/` |
 | Translation | English | Chinese |
 | Word by word | CC-CEDICT English meanings | ECDICT Chinese meanings; inflections also show the base word (went → go) |
+| Click a character | Its readings, meanings and words that use it | — |
 | Read aloud | 🔊 Listen · 🐢 Slow (Tingting) | 🔊 英 (Daniel, British) · 🔊 美 (Samantha, American) · 🐢 慢速 (the accent you picked last) |
 | 文A Translate tab | Type English → Chinese with pinyin | Type Chinese → English with 音标 |
 | Saved / Review | Your Chinese words (`saved.json`) | A separate list of English words (`saved-en.json`) |
@@ -47,8 +50,10 @@ Copy or highlight Chinese and the card switches to Learning Chinese. Copy or hig
 
 - **Copy** Chinese or English text (≤300 chars) and the card updates and switches to the right mode. Toggle with the ● button or **Watch clipboard** in the menu bar. Items password managers mark as concealed are ignored.
 - **Highlight + ⌘⇧Y** grabs selected text without you copying it. The first time, macOS asks you to allow the app (shows as *Electron* while in dev) under System Settings → Privacy & Security → Accessibility. Your clipboard is restored afterward, including images, files and rich text. Pick a different hotkey under **Hotkey** in the 汉 menu.
+- **Tone colors**: 1st tone red, 2nd yellow-brown, 3rd green, 4th blue, neutral grey. Turn them off with **Tone colors** in the 汉 menu.
+- **Click any Chinese character** in a lookup for its details: every reading with its meanings (the one used here first), and words that use it. Click one of those words to look it up; Esc or ← goes back.
 - **文A tab**: type the language you know and press Enter. Learning Chinese: English in, Chinese with pinyin out. 学英语: Chinese in, English with 音标 out. While you type a word or short phrase, it also lists matching words from the offline dictionary, so that part works without internet. Matches come in order of how central the meaning is to each word, then how common the word is: 边界 gives boundary, frontier, border, limit before march, where 边界 is only the seventh meaning. *Word by word →* opens the answer in Lookup. Typing the language you're learning here opens it in Lookup instead.
-- **Double-tap ⌃ Control** from any app opens the 文A tab with the text box focused (in hidden mode, as a popup at the mouse). Type, press Enter. Double-tap again, or press Esc on an empty box, to go back to the app you were in. In card mode the card stays on screen. Pick ⇧⇧, ⌘⇧E or Off under **Translate shortcut** in the 汉 menu. (⌥⌥ isn't offered because Claude's quick-chat box uses it.) Needs the same Accessibility permission as the hotkey.
+- **Double-tap ⌃ Control** from any app opens the 文A tab with the text box focused (in hidden mode, as a popup at the mouse; from the strip, it switches to the card). Type, press Enter. Double-tap again, or press Esc on an empty box, to go back to the app you were in. In card mode the card stays on screen. Pick ⇧⇧, ⌘⇧E or Off under **Translate shortcut** in the 汉 menu. (⌥⌥ isn't offered because Claude's quick-chat box uses it.) Needs the same Accessibility permission as the hotkey.
 - **☆ Save** the phrase, or ☆ individual words in *Word by word* or the dictionary list. Removing a saved item asks you to click twice, because its note and review history go with it.
 - **Saved**: sort by **Recent**, **A–Z** (pinyin for Chinese, the word for English) or **Needs practice**, search (tone marks optional: `xihuan` finds 喜欢), add notes (✎), delete, and **Export** to CSV (Anki-importable).
 - **Review**: flashcards. Click or press Space to reveal, then **1** = Again / 再来, **2** = Got it / 记住了. Missed words come up more often.
@@ -82,12 +87,20 @@ Written the way current Chinese textbooks and the Oxford/Cambridge learner's dic
 - Specialist meanings such as `[计]` (computing) or `[医]` (medicine) are hidden when a word has everyday ones.
 - Google's free endpoint sometimes misspells a single word (快乐 → "hapiness"). In 学英语, a one-word answer the dictionary doesn't know is replaced by the top dictionary match.
 
+## Layouts
+
+Pick one under the 汉 menu, or cycle through them with the button left of ● in the header (it shows the layout you'll switch to).
+
+- **Floating card** (default): the card described above.
+- **Bottom strip**: the lookup as one wide bar docked along the bottom of the screen. Hanzi with pinyin on the left, translation in the middle, Listen and Save on the right. It follows the clipboard like the card. Saved and Review aren't shown in the strip; switch back to the card for them. Clicking a word reads it aloud.
+- **Hidden**: see below.
+
 ## Hidden mode
 
-No window at all. Turn it on with **✕** in the card header or **Hidden mode** in the 汉 menu (switch back with **▣** in the popup or the same menu item).
+No window at all. Turn it on with **✕** in the card header or **Hidden** in the 汉 menu (switch back with **▣** in the popup or the same menu).
 
 - Highlight Chinese or English anywhere. The menu bar changes to **汉 ⌘⇧Y** to show it's ready.
-- Press **⌘⇧Y** to open a popup next to your mouse, in the mode that matches the text (save, listen, Saved/Review tabs all work).
+- Press **⌘⇧Y** to open a popup next to your mouse, in the mode that matches the text (save, listen, character details, Saved/Review tabs all work).
 - **Esc**, ⌘⇧Y again, or clicking anywhere else closes it and returns focus to the app you were reading in.
 - Copying text doesn't open anything in hidden mode; only the hotkey does.
 
@@ -120,6 +133,7 @@ The raw files are never edited. `data/scripts/build-english.mjs` combines them i
 |---|---|
 | Pinyin (context-aware: 银行 háng / 行走 xíng) | `pinyin-pro`, offline |
 | Chinese word segmentation (fewest words, then most even lengths) + meanings | CC-CEDICT, offline (`Dictionary` in `src/main/lookup.ts`) |
+| Character details | CC-CEDICT readings and example words (two-character words first, then the most common); `pinyin-pro` readings for characters the dictionary lacks |
 | English words → 音标 + Chinese meanings, matching the 847 common phrases (like "a lot") first | The combined word list, offline (`EnglishDictionary.lookup()` in `src/main/english.ts`) |
 | 音标 conversion (old ECDICT notation, Britfone symbols, CMUdict codes → modern IPA) | `src/shared/pronunciation.ts` |
 | Typing-tab dictionary matches | English → Chinese: CC-CEDICT meanings searched in reverse (`Dictionary.english()`). Chinese → English: ECDICT meanings searched in reverse (`EnglishDictionary.chinese()`) |
@@ -141,14 +155,14 @@ src/renderer/  index.html · styles.css · app.ts · i18n.ts (UI text for both m
 native/        selection-watcher.c — highlight watcher for hidden mode · modifier-tap.c — double-tap ⌃ watcher
                clipboard-grab.m — ⌘C that restores the clipboard
 data/          datasets.csv · facts/ · scripts/build-english.mjs (raw/ and processed/ are downloaded and built, not committed)
-test/          lookup, english, pronunciation, storage, selection, double-tap and saved-order tests
+test/          lookup, character details, english, pronunciation, storage, selection, double-tap and saved-order tests
 docs/          screenshots for this README
 ```
 
 - `npm run typecheck` runs `tsc --noEmit`; the build uses esbuild (`scripts/build.mjs`), which also compiles the native helpers into `bin/` when their source changes.
-- `npm test` runs the tests (needs the dictionaries from `npm install`).
-- `npm run dist` builds `release/Hanzi Buddy-*.dmg` for this Mac's architecture. It's ad-hoc signed, not notarized, so other Macs will warn on first open and macOS may ask for Accessibility again after each new build.
+- `npm test` runs the tests. The lookup and English tests need the dictionaries from `npm install`; the others don't. If a download failed, retry with `node scripts/fetch-dict.mjs`.
+- `npm run dist` builds `release/Hanzi Buddy-*.dmg` for this Mac's architecture, and stops if a dictionary can't be downloaded. It's ad-hoc signed, not notarized, so other Macs will warn on first open and macOS may ask for Accessibility again after each new build.
 - `npm run test:lookup -- 我喜欢学中文` tests the Chinese lookup pipeline from the CLI.
 - `HANZI_SNAPSHOT=/some/dir npm start` saves a PNG of the card after each lookup (for debugging).
 - To try changes without touching your own words and settings, run a second copy on a separate profile: `npm run build && npx electron . --user-data-dir=/tmp/hanzi-test`. Turn its hotkeys off in its 汉 menu so they don't clash with your main copy. The README screenshots were taken this way, with sample saved words.
-- Window placement is isolated in `cardBounds()` and `popupBounds()` in `main.ts`, so a bottom-of-screen strip mode can be added later.
+- Window placement for each layout is in `cardBounds()`, `stripBounds()` and `popupBounds()` in `main.ts`.

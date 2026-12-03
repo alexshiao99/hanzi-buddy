@@ -24,24 +24,38 @@ async function download(url) {
   }
 }
 
+/**
+ * Runs one download. A failure only warns: the app runs without any of these files (the lookups that
+ * need them come back empty), so a failed download mustn't fail npm install. --required (npm run dist)
+ * makes it fatal at the end, so a release can't ship without them.
+ */
+let failed = false;
+async function step(name, fn) {
+  try {
+    await fn();
+  } catch (err) {
+    failed = true;
+    console.warn(`⚠ could not get ${name} (${err.message}). Retry with: node scripts/fetch-dict.mjs`);
+  }
+}
+
 const CEDICT = 'data/cedict.txt';
-if (existsSync(CEDICT) && !force) {
-  console.log(`${CEDICT} already present`);
-} else {
+await step('CC-CEDICT', async () => {
+  if (existsSync(CEDICT) && !force) return console.log(`${CEDICT} already present`);
   console.log('downloading CC-CEDICT…');
   const gz = await download('https://www.mdbg.net/chinese/export/cedict/cedict_1_0_ts_utf-8_mdbg.txt.gz');
+  const text = gunzipSync(gz);
   mkdirSync('data', { recursive: true });
-  writeFileSync(CEDICT, gunzipSync(gz));
+  writeFileSync(CEDICT, text);
   console.log(`saved ${CEDICT}`);
-}
+});
 
 const ECDICT_COMMIT = '39cfb9672c0906b63569e0453c2e6abfb9ab182a';
 const ECDICT_SHA256 = 'd1ecbdf9ee2b920afb6f430ca6b6bb9f559588cf0dff86e04bd255f9390843cc';
 const ECDICT = 'data/raw/ecdict/ecdict.csv';
 const ENGLISH = 'data/processed/english.tsv';
-if (existsSync(ECDICT) && !force) {
-  console.log(`${ECDICT} already present`);
-} else {
+await step('ECDICT', async () => {
+  if (existsSync(ECDICT) && !force) return console.log(`${ECDICT} already present`);
   console.log('downloading ECDICT (66 MB)…');
   const base = `https://raw.githubusercontent.com/skywind3000/ECDICT/${ECDICT_COMMIT}`;
   const csv = await download(`${base}/ecdict.csv`);
@@ -51,7 +65,8 @@ if (existsSync(ECDICT) && !force) {
   writeFileSync(ECDICT, csv);
   writeFileSync('data/raw/ecdict/LICENSE', await download(`${base}/LICENSE`));
   console.log(`saved ${ECDICT}`);
-}
+});
+
 // Pronunciation sources, pinned and checksum-checked like ECDICT.
 const PRONUNCIATION = [
   {
@@ -73,23 +88,27 @@ const PRONUNCIATION = [
 ];
 let rebuild = false;
 for (const src of PRONUNCIATION) {
-  const path = `${src.dir}/${src.file}`;
-  if (existsSync(path) && !force) {
-    console.log(`${path} already present`);
-    continue;
-  }
-  console.log(`downloading ${src.name}…`);
-  const data = await download(`${src.base}/${src.file}`);
-  const sum = createHash('sha256').update(data).digest('hex');
-  if (sum !== src.sha256) throw new Error(`${src.name} checksum mismatch (got ${sum}); not saving it`);
-  mkdirSync(src.dir, { recursive: true });
-  writeFileSync(path, data);
-  for (const extra of src.extras) writeFileSync(`${src.dir}/${extra}`, await download(`${src.base}/${extra}`));
-  console.log(`saved ${path}`);
-  rebuild = true;
+  await step(src.name, async () => {
+    const path = `${src.dir}/${src.file}`;
+    if (existsSync(path) && !force) return console.log(`${path} already present`);
+    console.log(`downloading ${src.name}…`);
+    const data = await download(`${src.base}/${src.file}`);
+    const sum = createHash('sha256').update(data).digest('hex');
+    if (sum !== src.sha256) throw new Error(`${src.name} checksum mismatch (got ${sum}); not saving it`);
+    mkdirSync(src.dir, { recursive: true });
+    writeFileSync(path, data);
+    for (const extra of src.extras) writeFileSync(`${src.dir}/${extra}`, await download(`${src.base}/${extra}`));
+    console.log(`saved ${path}`);
+    rebuild = true;
+  });
 }
 
 // Node runs the shared TypeScript pronunciation module directly; the flag only silences its notice about that.
-if (rebuild || force || !existsSync(ENGLISH) || !readFileSync(ENGLISH, 'utf8').includes('ipa_us')) {
-  execFileSync(process.execPath, ['--disable-warning=MODULE_TYPELESS_PACKAGE_JSON', 'data/scripts/build-english.mjs'], { stdio: 'inherit' });
+const needsBuild = rebuild || force || !existsSync(ENGLISH) || !readFileSync(ENGLISH, 'utf8').includes('ipa_us');
+if (needsBuild && existsSync(ECDICT)) {
+  await step('the English word list', () =>
+    execFileSync(process.execPath, ['--disable-warning=MODULE_TYPELESS_PACKAGE_JSON', 'data/scripts/build-english.mjs'], { stdio: 'inherit' }),
+  );
 }
+
+if (failed && process.argv.includes('--required')) process.exit(1);

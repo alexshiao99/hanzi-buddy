@@ -4,13 +4,15 @@
   --surface-hover: rgba(0, 0, 0, 0.08);
   --border: rgba(0, 0, 0, 0.1);
   --text: #2b2622;
-  --muted: #8a8077;
+  --muted: #6f665e; /* 5.2:1 on --bg; small text needs 4.5 */
   --accent: #c2410c;
+  --focus: #2563eb;
+  /* Tone colors: each ≥4.5:1 on --bg, and tone 2 kept yellow-brown so it can't be mistaken for --accent. */
   --t1: #dc2626;
-  --t2: #d97706;
-  --t3: #16a34a;
+  --t2: #a16207;
+  --t3: #15803d;
   --t4: #2563eb;
-  --t0: #8a8077;
+  --t0: #8a8077; /* neutral tone is meant to recede */
   --font-zh: 'PingFang SC', 'Hiragino Sans GB', 'Heiti SC', sans-serif;
   color-scheme: light;
 }
@@ -24,6 +26,7 @@
     --text: #f2ede6;
     --muted: #a39a90;
     --accent: #fb923c;
+    --focus: #60a5fa;
     --t1: #f87171;
     --t2: #fbbf24;
     --t3: #4ade80;
@@ -135,6 +138,11 @@ button:hover:not(:disabled) {
   background: var(--surface-hover);
 }
 
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
 button:disabled {
   opacity: 0.4;
   cursor: default;
@@ -176,11 +184,6 @@ button.direction {
 button.direction.flipped {
   color: var(--accent);
   border-color: var(--accent);
-}
-
-/* Card mode: ✕ already switches to hidden mode, so the mode button only shows in the popup (as ▣). */
-body:not(.popup) #btn-mode {
-  display: none;
 }
 
 /* Hidden-mode popup: clipboard and always-on-top controls don't apply. */
@@ -251,6 +254,10 @@ main {
   padding: 18px 8px;
 }
 
+.nowrap {
+  white-space: nowrap;
+}
+
 .hint-big {
   font: 300 26px var(--font-zh);
   letter-spacing: 4px;
@@ -278,12 +285,16 @@ main {
 .hanzi .word {
   display: inline-block;
   margin-right: 0.18em;
-  border-radius: 6px;
+}
+
+/* Each character opens its details. */
+.hanzi ruby {
+  border-radius: 5px;
   cursor: pointer;
 }
 
-.hanzi .word:hover {
-  background: var(--surface);
+.hanzi ruby:hover {
+  background: var(--surface-hover);
 }
 
 ruby rt {
@@ -463,6 +474,57 @@ button.confirm {
   color: var(--accent);
 }
 
+/* ---- character details ---- */
+
+.char-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.char-big {
+  flex: 1;
+  font: 500 48px/1.15 var(--font-zh);
+}
+
+.char-big rt {
+  font-size: 0.3em;
+}
+
+.char-actions {
+  display: flex;
+  gap: 6px;
+}
+
+#btn-char-save.saved {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.char-readings {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+}
+
+.char-readings li {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 6px 4px;
+  border-top: 1px solid var(--border);
+}
+
+.char-reading {
+  min-width: 3.4em;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.section-label:empty {
+  display: none;
+}
+
 /* ---- saved ---- */
 
 .toolbar {
@@ -479,7 +541,6 @@ button.confirm {
   border: 1px solid var(--border);
   border-radius: 7px;
   padding: 4px 9px;
-  outline: none;
 }
 
 .toolbar select {
@@ -551,6 +612,11 @@ button.confirm {
   justify-content: center;
 }
 
+/* Grading only makes sense once the answer shows; hidden rather than greyed out, without shifting layout. */
+.review-actions .unrevealed {
+  visibility: hidden;
+}
+
 .review-actions .again {
   color: var(--t1);
 }
@@ -599,4 +665,131 @@ button.confirm {
   font-weight: 600;
   letter-spacing: 0.04em;
   text-transform: uppercase;
+}
+
+/* ---- bottom strip ---- */
+/* A wide, short bar: controls in a narrow column on the left, the lookup laid out in one row. */
+
+body.strip #card {
+  flex-direction: row;
+}
+
+body.strip header {
+  flex-direction: column;
+  justify-content: space-between;
+  width: 48px;
+  padding: 6px 0;
+  border-bottom: none;
+  border-right: 1px solid var(--border);
+}
+
+body.strip .tabs,
+body.strip #btn-pin {
+  display: none;
+}
+
+body.strip .controls {
+  flex-direction: column;
+  align-items: center;
+  gap: 0;
+}
+
+body.strip button.direction {
+  font-size: 10px;
+  padding: 1px 3px;
+  margin: 0;
+}
+
+body.strip main {
+  flex: 1;
+  min-width: 0;
+}
+
+body.strip .view:not([hidden]) {
+  min-height: 100%;
+  display: flex;
+  align-items: center;
+  padding: 8px 18px;
+}
+
+body.strip #empty:not([hidden]) {
+  display: flex;
+  align-items: baseline;
+  gap: 16px;
+  padding: 0;
+}
+
+body.strip .hint-big {
+  margin: 0;
+}
+
+body.strip .hint p {
+  margin: 0;
+}
+
+body.strip #result:not([hidden]) {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, max-content) minmax(200px, 1fr) auto;
+  column-gap: 22px;
+  align-items: center;
+}
+
+body.strip .hanzi {
+  grid-row: 1 / span 2;
+  font-size: 30px;
+}
+
+body.strip .hanzi.medium {
+  font-size: 24px;
+}
+
+body.strip .hanzi.long {
+  font-size: 18px;
+}
+
+body.strip .pinyin-line {
+  grid-column: 2;
+  align-self: end;
+  margin: 0;
+}
+
+body.strip .translation {
+  grid-column: 2;
+  align-self: start;
+  margin-top: 2px;
+}
+
+body.strip #result .actions {
+  grid-column: 3;
+  grid-row: 1 / span 2;
+  margin: 0;
+}
+
+body.strip #words,
+body.strip #btn-slow,
+body.strip #btn-copy-pinyin {
+  display: none;
+}
+
+body.strip .notice:not([hidden]) {
+  position: absolute;
+  inset: 0 0 0 40px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  border: none;
+  background: var(--bg);
+}
+
+body.strip .notice .actions {
+  margin: 0;
+  flex-shrink: 0;
+}
+
+body.strip .toast {
+  left: auto;
+  width: 320px;
 }

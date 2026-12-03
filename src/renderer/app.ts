@@ -1,6 +1,6 @@
 import { hotkeyLabel, translateHotkeyLabel } from '../shared/hotkey';
 import { groupSaved, plain } from '../shared/saved-order';
-import type { EnglishMatch, HanziApi, Lang, LookupResult, SavedItem, SavedSort, Settings, Voice, WordInfo } from '../shared/types';
+import { canTranslate, type AppMode, type CharDetails, type EnglishMatch, type HanziApi, type Lang, type LookupResult, type SavedItem, type SavedSort, type Settings, type Voice, type WordInfo } from '../shared/types';
 import { groupLabel, t as translateString, translatePage, type StringKey } from './i18n';
 
 declare global {
@@ -88,12 +88,16 @@ interface Current {
   translating: boolean;
 }
 
+const NEXT_MODE: Record<AppMode, AppMode> = { card: 'strip', strip: 'hidden', hidden: 'card' };
+
 let settings: Settings;
 /** Each mode keeps its own last lookup, so switching back shows what was there. */
 const lookups: Record<Lang, Current | null> = { zh: null, en: null };
 let current: Current | null = null;
 let savedItems: SavedItem[] = [];
 let lookupSeq = 0;
+/** The character details panel, shown in place of the lookup result while open. */
+let openChar: CharDetails | null = null;
 
 const savedByHanzi = (hanzi: string) => savedItems.find((i) => i.hanzi === hanzi);
 
@@ -122,8 +126,6 @@ function switchView(view: View): void {
   if (view === 'translate') $<HTMLInputElement>('en-input').focus();
 }
 
-const canTranslate = (s: Settings | undefined) => !!s && s.onlineTranslation && s.translationNoticeSeen;
-
 /** Shows the other mode: its UI language, its last lookup, its typing state and its saved list. */
 function applyLang(next: Lang): void {
   lang = next;
@@ -134,6 +136,7 @@ function applyLang(next: Lang): void {
   $<HTMLInputElement>('en-input').value = typed.input;
   reviewItem = null;
   savedItems = [];
+  if (openChar) closeChar(); // character details are for Chinese only
   renderResult();
   renderTranslate();
   if (currentView === 'review') startReview();
@@ -141,7 +144,7 @@ function applyLang(next: Lang): void {
 }
 
 function applySettings(s: Settings): void {
-  const couldTranslate = canTranslate(settings);
+  const couldTranslate = !!settings && canTranslate(settings);
   const previousSort = settings?.savedSort;
   settings = s;
   const nextLang: Lang = s.direction === 'en-zh' ? 'en' : 'zh';
@@ -172,10 +175,19 @@ function applySettings(s: Settings): void {
 
   const popup = s.mode === 'hidden';
   document.body.classList.toggle('popup', popup);
+  document.body.classList.toggle('strip', s.mode === 'strip');
+  if (s.mode === 'strip') {
+    // The strip only shows the lookup itself: no tabs, and too short for character details.
+    if ($('view-lookup').hidden) switchView('lookup');
+    if (openChar) closeChar();
+  }
   $('btn-close').title = popup ? t('closePopup') : t('closeCard', label);
+  // The mode button shows where it goes next: card → strip → hidden → card.
+  const next = NEXT_MODE[s.mode];
   const mode = $('btn-mode');
-  mode.textContent = popup ? '▣' : '◌';
-  mode.title = popup ? t('modeToCard') : t('modeToHidden', label);
+  mode.textContent = { card: '▣', strip: '▬', hidden: '◌' }[next];
+  mode.title = { card: t('modeToCard'), strip: t('modeToStrip'), hidden: t('modeToHidden', label) }[next];
+  mode.setAttribute('aria-label', mode.title);
 
   if (current) {
     if (!couldTranslate && canTranslate(s)) void runTranslation(current, lookupSeq);
@@ -230,7 +242,10 @@ const pickAccent = (uk: string, us = '') => (accent === 'en-US' ? us || uk : uk 
 async function showLookup(text: string): Promise<void> {
   await setLang(langOf(text));
   const seq = ++lookupSeq;
+  openChar = null;
+  $('char-panel').hidden = true;
   switchView('lookup');
+  const pending = translateOut(text, langOf(text)); // independent of the lookup, so start both at once
   const result = await api.lookup(text);
   if (seq !== lookupSeq) return;
   const entry: Current = { result, translation: null, translating: true };
@@ -240,17 +255,17 @@ async function showLookup(text: string): Promise<void> {
   renderResult();
   $('words').toggleAttribute('open', result.words.filter((w) => w.isHan).length <= 3);
   document.querySelector('main')?.scrollTo(0, 0);
-  await runTranslation(entry, seq);
+  await runTranslation(entry, seq, pending);
 }
 
 /** The phrase in the other language: English for Chinese, Chinese for English. */
-const translateOut = (result: LookupResult) =>
-  result.lang === 'zh' ? api.translate(result.text) : api.translateToChinese(result.text);
+const translateOut = (text: string, textLang: Lang) =>
+  textLang === 'zh' ? api.translate(text) : api.translateToChinese(text);
 
-async function runTranslation(entry: Current, seq: number): Promise<void> {
+async function runTranslation(entry: Current, seq: number, pending = translateOut(entry.result.text, entry.result.lang)): Promise<void> {
   entry.translating = true;
   if (entry === current) renderResult();
-  const translation = await translateOut(entry.result);
+  const translation = await pending;
   entry.translation = translation;
   entry.translating = false;
   // Runs even if another lookup has started, since this phrase may have been saved in the meantime.
@@ -284,9 +299,11 @@ function rubyFor(word: WordInfo): HTMLElement {
     }
     const english = current?.result.lang === 'en';
     const pron = english ? pickAccent(c.pinyin, word.pinyinUs) : c.pinyin;
-    span.append(h('ruby', { className: english ? 'en-word' : `t${c.tone}` }, c.char, h('rt', { text: pron })));
+    const ruby = h('ruby', { className: english ? 'en-word' : `t${c.tone}` }, c.char, h('rt', { text: pron }));
+    // Character details are for Chinese. The strip is too short for them, so there a click reads the word aloud.
+    if (!english) ruby.addEventListener('click', () => (settings.mode === 'strip' ? say(word.hanzi) : void showChar(c.char, c.pinyin)));
+    span.append(ruby);
   }
-  span.addEventListener('click', () => say(word.hanzi));
   return span;
 }
 
@@ -305,7 +322,7 @@ function sizeClass(text: string, textLang: Lang): string {
 
 function renderResult(): void {
   $('empty').hidden = !!current;
-  $('result').hidden = !current;
+  $('result').hidden = !current || !!openChar;
   if (!current) return;
   const { result, translation, translating } = current;
 
@@ -335,6 +352,57 @@ function renderResult(): void {
   const words = result.words.filter((w) => w.isHan);
   $('words').hidden = words.length === 0;
   $('word-list').replaceChildren(...words.map(wordRow));
+  if (openChar) renderChar();
+}
+
+// ---- character details (Chinese only) ------------------------------------------------------------
+
+async function showChar(char: string, contextPinyin: string): Promise<void> {
+  const seq = lookupSeq;
+  const details = await api.charDetails(char, contextPinyin);
+  if (seq !== lookupSeq || lang !== 'zh') return; // a new lookup or a mode switch arrived meanwhile
+  openChar = details;
+  renderResult();
+  $('char-panel').hidden = false;
+  document.querySelector('main')?.scrollTo(0, 0);
+}
+
+function closeChar(): void {
+  openChar = null;
+  $('char-panel').hidden = true;
+  renderResult();
+}
+
+function renderChar(): void {
+  if (!openChar) return;
+  const { char, readings, words } = openChar;
+  const main = readings[0];
+  $('char-big').replaceChildren(
+    h('ruby', { className: `t${main?.tone ?? 0}` }, char, h('rt', { text: main?.pinyin ?? '' })),
+  );
+  const saveBtn = $('btn-char-save');
+  const isSaved = !!savedByHanzi(char);
+  disarm(saveBtn);
+  saveBtn.textContent = isSaved ? t('saved') : t('save');
+  saveBtn.classList.toggle('saved', isSaved);
+  $('char-readings').replaceChildren(
+    ...readings.map((r) =>
+      h(
+        'li',
+        {},
+        h('span', { className: `char-reading t${r.tone}`, text: r.pinyin }),
+        h('span', { className: 'entry-defs', text: r.defs.slice(0, 6).join('; ') || t('notInDictionary') }),
+      ),
+    ),
+  );
+  $('char-words-title').textContent = words.length ? `Words with ${char}` : '';
+  $('char-words').replaceChildren(
+    ...words.map((w) => {
+      const meaning = w.defs.slice(0, 4).join('; ');
+      const star = starButton(w.hanzi, w.pinyin, w.defs.slice(0, 3).join('; '));
+      return entryRow(w.hanzi, w.pinyin, meaning || t('notInDictionary'), () => void showLookup(w.hanzi), t('openInLookup'), star);
+    }),
+  );
 }
 
 function starButton(hanzi: string, pinyin: string, translation: string): HTMLButtonElement {
@@ -560,9 +628,9 @@ function editNote(item: SavedItem, container: HTMLElement): void {
   const finish = async (save: boolean) => {
     if (done) return;
     done = true;
-    if (save && input.value !== item.note) await api.updateSaved(lang, item.id, { note: input.value.trim() });
-    await refreshSaved();
-    renderSaved();
+    const note = input.value.trim();
+    if (save && note !== item.note) await api.updateSaved(lang, item.id, { note });
+    await refreshSaved(); // re-renders the saved list, which removes the input
   };
   input.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') void finish(true);
@@ -608,8 +676,11 @@ function renderReview(): void {
   $('review-meaning').textContent = reviewItem.translation;
   $('review-answer').hidden = !revealed;
   $('review-prompt').hidden = revealed;
-  $<HTMLButtonElement>('btn-again').disabled = !revealed;
-  $<HTMLButtonElement>('btn-got').disabled = !revealed;
+  for (const id of ['btn-again', 'btn-got']) {
+    const b = $<HTMLButtonElement>(id);
+    b.disabled = !revealed;
+    b.classList.toggle('unrevealed', !revealed);
+  }
 }
 
 function reveal(): void {
@@ -633,8 +704,7 @@ async function grade(gotIt: boolean): Promise<void> {
   if (forLang !== lang) return;
   sessionReviewed++;
   savedItems = await api.listSaved(lang);
-  reviewItem = savedItems.find((s) => s.id === i.id) ?? null;
-  startReview();
+  startReview(); // reviewItem is still `i`, so pickNext won't repeat it
 }
 
 // ---- wiring -------------------------------------------------------------------------------------
@@ -648,12 +718,19 @@ function wire(): void {
   $('btn-close').addEventListener('click', () => void api.hideWindow());
   $('btn-direction').addEventListener('click', () => void setLang(lang === 'en' ? 'zh' : 'en'));
   $('btn-mode').addEventListener('click', () => {
-    void api.setSettings({ mode: settings.mode === 'hidden' ? 'card' : 'hidden' });
+    void api.setSettings({ mode: NEXT_MODE[settings.mode] });
   });
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && settings.mode === 'hidden' && (e.target as HTMLElement).tagName !== 'INPUT') {
-      void api.hideWindow();
-    }
+    if (e.key !== 'Escape' || (e.target as HTMLElement).tagName === 'INPUT') return;
+    if (openChar && !$('view-lookup').hidden) closeChar(); // Esc steps back out of the details first
+    else if (settings.mode === 'hidden') void api.hideWindow();
+  });
+  $('btn-char-back').addEventListener('click', closeChar);
+  $('btn-char-speak').addEventListener('click', () => openChar && say(openChar.char));
+  $('btn-char-save').addEventListener('click', () => {
+    if (!openChar) return;
+    const main = openChar.readings[0];
+    void toggleSave($('btn-char-save'), renderChar, openChar.char, main?.pinyin ?? '', main?.defs.slice(0, 3).join('; ') ?? '');
   });
 
   // In English mode 🔊 英 is British and 🔊 美 American; 🐢 uses the accent picked last.

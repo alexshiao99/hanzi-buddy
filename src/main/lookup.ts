@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
-import { convert, pinyin } from 'pinyin-pro';
-import type { CharInfo, Direction, EnglishMatch, Lang, LookupResult, WordInfo } from '../shared/types';
+import { convert, pinyin, polyphonic } from 'pinyin-pro';
+import type { CharDetails, CharInfo, Direction, EnglishMatch, Lang, LookupResult, WordInfo } from '../shared/types';
 
 const HAN = /\p{Script=Han}/u;
 const MAX_WORD_LEN = 8;
@@ -21,12 +21,15 @@ export function detectLang(text: string): Lang | null {
 }
 
 interface DictEntry {
+  /** Simplified form; the entry is also filed under its traditional form when that differs. */
   simp: string;
   /** Normalized numbered pinyin, e.g. "xi3 huan0". */
   reading: string;
   /** Reading as written in CC-CEDICT, e.g. "xi3 huan5" (keeps capitals for proper nouns). */
   rawReading: string;
   defs: string[];
+  /** CC-CEDICT capitalizes the pinyin of names and places. */
+  proper: boolean;
 }
 
 /** "xi3 huan5" → "xǐhuan", "nu:3 er2" → "nǚér". */
@@ -58,6 +61,9 @@ export function normalizeGloss(s: string): string {
 
 const SKIP_GLOSS = /^(surname |variant of |old variant of |see |used in |cl:|abbr\. for |erhua variant)/i;
 
+const MAX_CHAR_WORDS = 10;
+const toneOf = (numbered: string) => Number(numbered.at(-1)) || 0;
+
 /** Lowercase, ü instead of u:, neutral tone as 0 — matches pinyin-pro's `toneType: 'num'` output. */
 function normalizeReading(reading: string): string {
   return reading
@@ -70,11 +76,35 @@ function normalizeReading(reading: string): string {
     .join(' ');
 }
 
-const PUNCTUATION: Record<string, string> = {
-  '，': ',', '。': '.', '！': '!', '？': '?', '；': ';', '：': ':', '、': ',',
-  '（': '(', '）': ')', '“': '"', '”': '"', '‘': "'", '’': "'", '《': '"', '》': '"', '…': '…',
+/**
+ * How punctuation joins the phrase pinyin. prev: attaches to the word before ("màn, dànshì").
+ * next: attaches to the word after ("shuō (nǐ"). toggle: straight quotes, which open or close in turn.
+ */
+type Glue = 'prev' | 'next' | 'toggle';
+const PUNCTUATION: Record<string, { ascii: string; glue: Glue }> = {};
+const punct = (chars: string, ascii: string | null, glue: Glue) => {
+  for (const c of chars) PUNCTUATION[c] = { ascii: ascii ?? c, glue };
 };
-const toAsciiPunctuation = (s: string) => Array.from(s, (c) => PUNCTUATION[c] ?? c).join('');
+punct('，、', ',', 'prev');
+punct('。', '.', 'prev');
+punct('！', '!', 'prev');
+punct('？', '?', 'prev');
+punct('；', ';', 'prev');
+punct('：', ':', 'prev');
+punct('）', ')', 'prev');
+punct('（', '(', 'next');
+punct('”》」』', '"', 'prev');
+punct('“《「『', '"', 'next');
+punct('】', ']', 'prev');
+punct('【', '[', 'next');
+punct('’', "'", 'prev');
+punct('‘', "'", 'next');
+punct(',.!?;:)]…', null, 'prev');
+punct('([', null, 'next');
+punct(`"'`, null, 'toggle');
+
+const toAsciiPunctuation = (s: string) => Array.from(s, (c) => PUNCTUATION[c]?.ascii ?? c).join('');
+const glueOf = (c: string | undefined) => (c ? PUNCTUATION[c]?.glue : undefined);
 
 const isSecondary = (e: DictEntry) =>
   e.defs.every((d) => /^(surname |variant of |old variant of |see |used in )/i.test(d));
@@ -102,6 +132,7 @@ export class Dictionary {
         reading: normalizeReading(reading),
         rawReading: reading,
         defs: defsRaw.split('/').filter(Boolean),
+        proper: /^[A-Z]/.test(reading),
       };
       this.entries.push(entry);
       this.add(simp, entry);
@@ -129,6 +160,53 @@ export class Dictionary {
     const defs: string[] = [];
     for (const e of ordered) for (const d of e.defs) if (!defs.includes(d)) defs.push(d);
     return defs.slice(0, 8);
+  }
+
+  /**
+   * Readings, meanings and example words for one character. `contextPinyin` (tone-marked, as in
+   * CharInfo.pinyin) puts the reading used in the looked-up text first.
+   */
+  charDetails(char: string, contextPinyin: string): CharDetails {
+    const byReading = new Map<string, { pinyin: string; tone: number; defs: string[] }>();
+    for (const e of this.map.get(char) ?? []) {
+      if (e.proper && (this.map.get(char)?.length ?? 0) > 1) continue; // surnames etc. when there's more
+      const reading = byReading.get(e.reading) ?? { pinyin: numberedToMarks(e.reading), tone: toneOf(e.reading), defs: [] };
+      for (const d of e.defs) if (!reading.defs.includes(d)) reading.defs.push(d);
+      byReading.set(e.reading, reading);
+    }
+    // Characters missing from the dictionary still get their readings from pinyin-pro.
+    if (byReading.size === 0) {
+      const marked = polyphonic(char, { type: 'array' })[0] ?? [];
+      const numbered = polyphonic(char, { type: 'array', toneType: 'num' })[0] ?? [];
+      marked.forEach((p, i) => byReading.set(p, { pinyin: p, tone: toneOf(numbered[i] ?? ''), defs: [] }));
+    }
+    const readings = [...byReading.values()].sort(
+      (a, b) => Number(b.pinyin === contextPinyin) - Number(a.pinyin === contextPinyin),
+    );
+
+    // Two-character words first, then the most common (see commonness()), so 中国 comes before 中华人民.
+    // Names are kept, since CC-CEDICT also capitalizes words like 中国 and 中文.
+    const seen = new Set<DictEntry>();
+    const candidates: Array<{ hanzi: string; entry: DictEntry }> = [];
+    for (const [key, entries] of this.map) {
+      if (key.length < 2 || key.length > 4 || !key.includes(char)) continue;
+      for (const entry of entries) {
+        if (seen.has(entry) || isSecondary(entry)) continue;
+        seen.add(entry);
+        candidates.push({ hanzi: entry.simp.includes(char) ? entry.simp : key, entry });
+      }
+    }
+    const rank = (c: { hanzi: string; entry: DictEntry }) => [
+      Array.from(c.hanzi).length === 2 ? 0 : 1,
+      -this.commonness(c.entry.simp),
+      -c.entry.defs.length,
+    ];
+    const words = candidates
+      .sort((a, b) => compareRanks(rank(a), rank(b)) || a.hanzi.localeCompare(b.hanzi))
+      .slice(0, MAX_CHAR_WORDS)
+      .map(({ hanzi, entry }) => ({ hanzi, pinyin: numberedToMarks(entry.rawReading), defs: entry.defs.slice(0, 3) }));
+
+    return { char, readings, words };
   }
 
   /** Splits text into runs of Han and non-Han characters. Returns [start, end) ranges over `chars`. */
@@ -279,13 +357,24 @@ export class Dictionary {
       };
     });
 
-    // Join words with spaces, but attach punctuation to the preceding word: "màn, dànshì".
+    // Join words with spaces, gluing punctuation to its neighbour as PUNCTUATION says.
     let phrasePinyin = '';
+    let glueNext = false;
+    let inQuote = false; // inside straight quotes, so the next one closes
     for (const w of words) {
-      const part = w.isHan ? w.pinyin : toAsciiPunctuation(w.hanzi).trim();
+      const original = w.hanzi.trim();
+      const part = w.isHan ? w.pinyin : toAsciiPunctuation(original);
       if (!part) continue;
-      const attach = !w.isHan && /^[,.!?;:)\]…'"]/.test(part);
+      const first = glueOf(original[0]);
+      const attach = glueNext || first === 'prev' || (first === 'toggle' && inQuote);
       phrasePinyin += phrasePinyin && !attach ? ` ${part}` : part;
+      if (w.isHan) {
+        glueNext = false;
+        continue;
+      }
+      for (const c of original) if (glueOf(c) === 'toggle') inQuote = !inQuote;
+      const last = glueOf(original.at(-1));
+      glueNext = last === 'next' || (last === 'toggle' && inQuote);
     }
 
     return { text, pinyin: phrasePinyin, words, lang: 'zh' };
@@ -330,6 +419,7 @@ const myMemory: Provider = async (text, fetchImpl, direction) => {
 };
 
 const HEDGE_AFTER_MS = 1500;
+const CACHE_LIMIT = 500;
 const translationCache = new Map<string, string>();
 
 const attempt = (provider: Provider, text: string, fetchImpl: FetchLike, direction: Direction) =>
@@ -370,6 +460,8 @@ export async function translate(
 
   try {
     const result = await Promise.any([primary, hedge]);
+    // Maps keep insertion order, so the first key is the oldest.
+    if (translationCache.size >= CACHE_LIMIT) translationCache.delete(translationCache.keys().next().value!);
     translationCache.set(key, result);
     return result;
   } catch {
