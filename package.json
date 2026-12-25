@@ -8,8 +8,9 @@
     "start": "node scripts/build.mjs && electron .",
     "test": "node scripts/test.mjs",
     "test:lookup": "node scripts/build.mjs && node dist/test-lookup.js",
-    "dist": "node scripts/fetch-dict.mjs --required && node scripts/build.mjs && electron-builder --mac",
-    "postinstall": "node scripts/fetch-dict.mjs"
+    "dist": "node scripts/fetch-dict.mjs --required && node scripts/build.mjs --required && electron-builder --publish never",
+    "postinstall": "node scripts/fetch-dict.mjs",
+    "smoke": "node scripts/smoke.mjs"
   },
   "license": "MIT",
   "dependencies": {
@@ -64,6 +65,22 @@
       "extendInfo": {
         "LSUIElement": true
       }
+    },
+    "artifactName": "Hanzi-Buddy-${version}-${os}-${arch}.${ext}",
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "deleteAppDataOnUninstall": false
     }
   }
 }

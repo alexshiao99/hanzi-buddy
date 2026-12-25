@@ -31,7 +31,7 @@ export class SelectionWatcher {
     if (this.proc || !this.available) return;
     clearTimeout(this.restartTimer);
     const startedAt = Date.now();
-    const proc = spawn(this.binPath, [], { stdio: ['pipe', 'pipe', 'ignore'] });
+    const proc = spawn(this.binPath, [], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
     this.proc = proc;
     createInterface({ input: proc.stdout! }).on('line', (line) => {
       if (this.proc !== proc) return;

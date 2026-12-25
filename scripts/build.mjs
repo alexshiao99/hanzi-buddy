@@ -2,20 +2,39 @@ import { build } from 'esbuild';
 import { execFileSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, rmSync, statSync } from 'node:fs';
 
-// Native helpers. Recompiled only when their source changes.
-const NATIVE = [
-  { src: 'native/selection-watcher.c', bin: 'bin/selection-watcher', flags: ['-framework', 'ApplicationServices'] },
-  { src: 'native/modifier-tap.c', bin: 'bin/modifier-tap', flags: ['-framework', 'ApplicationServices'] },
-  { src: 'native/clipboard-grab.m', bin: 'bin/clipboard-grab', flags: ['-fobjc-arc', '-framework', 'AppKit', '-framework', 'ApplicationServices'] },
-];
-for (const { src, bin, flags } of NATIVE) {
+// Native helpers. Recompiled only when their source changes. --required (npm run dist) makes a
+// failed compile fatal, so a release can't ship without them.
+const FRAMEWORK = ['-framework', 'ApplicationServices'];
+const HELPERS = {
+  darwin: {
+    compiler: 'clang',
+    needs: 'Xcode Command Line Tools',
+    targets: [
+      { src: 'native/selection-watcher.c', bin: 'bin/selection-watcher', flags: FRAMEWORK },
+      { src: 'native/modifier-tap.c', bin: 'bin/modifier-tap', flags: FRAMEWORK },
+      { src: 'native/clipboard-grab.m', bin: 'bin/clipboard-grab', flags: ['-fobjc-arc', '-framework', 'AppKit', ...FRAMEWORK] },
+    ],
+  },
+  win32: {
+    compiler: 'g++',
+    needs: 'MinGW-w64 (g++) on the PATH',
+    targets: [
+      { src: 'native/windows/selection-watcher.cpp', bin: 'bin/selection-watcher.exe', flags: ['-static', '-s'], libs: ['-lole32', '-loleaut32'] },
+      { src: 'native/windows/modifier-tap.cpp', bin: 'bin/modifier-tap.exe', flags: ['-static', '-s'] },
+      { src: 'native/windows/clipboard-grab.cpp', bin: 'bin/clipboard-grab.exe', flags: ['-static', '-s'] },
+    ],
+  },
+};
+const { compiler, needs, targets } = HELPERS[process.platform] ?? { targets: [] };
+for (const { src, bin, flags, libs = [] } of targets) {
   if (existsSync(bin) && statSync(src).mtimeMs <= statSync(bin).mtimeMs) continue;
   mkdirSync('bin', { recursive: true });
   try {
-    execFileSync('clang', ['-O2', '-Wall', ...flags, src, '-o', bin], { stdio: 'inherit' });
+    execFileSync(compiler, ['-O2', '-Wall', ...flags, src, '-o', bin, ...libs], { stdio: 'inherit' });
     console.log(`compiled ${bin}`);
   } catch {
-    console.warn(`⚠ could not compile ${bin} (needs Xcode Command Line Tools); the hotkey won't be able to read selections`);
+    console.warn(`⚠ could not compile ${bin} (needs ${needs}); the hotkeys won't work fully`);
+    if (process.argv.includes('--required')) process.exit(1);
   }
 }
 
@@ -41,4 +60,5 @@ await Promise.all([
 
 cpSync('src/renderer/index.html', 'dist/renderer/index.html');
 cpSync('src/renderer/styles.css', 'dist/renderer/styles.css');
+for (const icon of ['tray.png', 'tray@2x.png']) cpSync(`build/${icon}`, `dist/${icon}`);
 console.log('built → dist/');

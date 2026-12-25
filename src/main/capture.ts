@@ -1,11 +1,14 @@
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { clipboard, systemPreferences } from 'electron';
+import { IS_MAC } from '../shared/platform';
 import { detectLang } from './lookup';
 
 export const MAX_LEN = 300;
-/** Markers password managers and similar apps put on the clipboard (see nspasteboard.org). */
-const PRIVATE_FORMATS = ['org.nspasteboard.ConcealedType', 'org.nspasteboard.TransientType'];
+/** Markers password managers and similar apps put on the clipboard (see nspasteboard.org for macOS). */
+const PRIVATE_FORMATS = IS_MAC
+  ? ['org.nspasteboard.ConcealedType', 'org.nspasteboard.TransientType']
+  : ['ExcludeClipboardContentFromMonitorProcessing', 'Clipboard Viewer Ignore'];
 
 /** Chinese or English, up to 300 characters. Which mode it opens is decided from the text itself. */
 export const isLookupCandidate = (text: string) => text.length > 0 && text.length <= MAX_LEN && detectLang(text) !== null;
@@ -67,8 +70,9 @@ export class ClipboardWatcher {
   }
 }
 
+/** Only macOS asks for permission to read other apps' selections. */
 export function hasAccessibility(prompt: boolean): boolean {
-  return systemPreferences.isTrustedAccessibilityClient(prompt);
+  return !IS_MAC || systemPreferences.isTrustedAccessibilityClient(prompt);
 }
 
 export type GrabResult =
@@ -77,7 +81,7 @@ export type GrabResult =
 
 function runHelper(binPath: string): Promise<string> {
   return new Promise((resolve, reject) => {
-    execFile(binPath, { timeout: 5000, maxBuffer: 1024 * 1024 }, (err, stdout) => (err ? reject(err) : resolve(stdout)));
+    execFile(binPath, { timeout: 5000, maxBuffer: 1024 * 1024, windowsHide: true }, (err, stdout) => (err ? reject(err) : resolve(stdout)));
   });
 }
 

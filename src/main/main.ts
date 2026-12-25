@@ -23,6 +23,7 @@ import {
   translateHotkeyLabel,
   translateHotkeyMenuLabel,
 } from '../shared/hotkey';
+import { IS_MAC } from '../shared/platform';
 import { DoubleTapWatcher } from './double-tap';
 import { ClipboardWatcher, grabSelection, hasAccessibility, MAX_LEN } from './capture';
 import { EnglishDictionary } from './english';
@@ -48,9 +49,10 @@ let doubleTap: DoubleTapWatcher;
 let currentView = 'lookup';
 let dialogOpen = false;
 
-/** bin/ and data/ sit in the project during development and in Contents/Resources once packaged. */
+/** bin/ and data/ sit in the project during development and in the app's resources folder once packaged. */
 const resourcePath = (...parts: string[]) =>
   path.join(app.isPackaged ? process.resourcesPath : app.getAppPath(), ...parts);
+const helperPath = (name: string) => resourcePath('bin', IS_MAC ? name : `${name}.exe`);
 
 /** Without the dictionary file, lookups still give pinyin and translation; word meanings are just empty. */
 function getDict(): Dictionary {
@@ -199,10 +201,15 @@ function applyAlwaysOnTop(w: BrowserWindow, onTop: boolean): void {
   w.setVisibleOnAllWorkspaces(onTop, { visibleOnFullScreen: true });
 }
 
+/** macOS can hide a whole app, and then it can't show windows until it's unhidden. Windows has no such state. */
+function unhideApp(): void {
+  if (IS_MAC && app.isHidden()) app.show();
+}
+
 /** Card and strip: show without stealing focus from what you're reading. They're never hidden in those modes. */
 function showCard(): void {
   if (!win) return;
-  if (app.isHidden()) app.show();
+  unhideApp();
   if (!win.isVisible()) win.showInactive();
 }
 
@@ -227,7 +234,7 @@ function putAway(): void {
 function hidePopup(): void {
   if (!win?.isVisible()) return;
   win.hide();
-  app.hide(); // hands focus back to the app you were reading in
+  if (IS_MAC) app.hide(); // hands focus back to the app you were reading in (Windows does that by itself)
 }
 
 function applyMode(mode: AppMode): void {
@@ -241,7 +248,7 @@ function applyMode(mode: AppMode): void {
   } else {
     selection.stop();
     trayFlash = ''; // the card shows notices itself
-    if (app.isHidden()) app.show(); // the popup hides the whole app, and a hidden app can't show windows
+    unhideApp(); // the popup hides the whole app
     applyAlwaysOnTop(win, settings.get().alwaysOnTop);
     win.setBounds(boundsFor(mode));
     win.showInactive();
@@ -283,9 +290,13 @@ function snapshot(): void {
 
 let trayFlash = '';
 let flashTimer: NodeJS.Timeout | undefined;
-/** In card mode notices appear as a toast; in hidden mode they flash briefly in the menu bar. */
+/** In card mode notices appear as a toast; in hidden mode they flash briefly in the menu bar (on Windows, a notification). */
 function notice(message: string, short = message): void {
   if (isHidden()) {
+    if (!IS_MAC) {
+      tray?.displayBalloon({ title: 'Hanzi Buddy', content: message, iconType: 'info', respectQuietTime: true });
+      return;
+    }
     trayFlash = short;
     updateTrayTitle();
     clearTimeout(flashTimer);
@@ -345,13 +356,13 @@ async function onHotkey(): Promise<void> {
       sendIncoming(highlighted, 'hotkey');
       return;
     }
-    const grabbed = await grabSelection(resourcePath('bin', 'clipboard-grab'), watcher);
+    const grabbed = await grabSelection(helperPath('clipboard-grab'), watcher);
     if (grabbed.status === 'text') sendIncoming(grabbed.text, 'hotkey');
     else if (grabbed.status === 'too-long') notice(`That selection is too long. Select ${MAX_LEN} characters or fewer.`, 'selection too long');
-    else if (grabbed.status === 'helper-missing') notice('The selection helper is missing. Install Xcode Command Line Tools and rebuild.', 'helper missing');
+    else if (grabbed.status === 'helper-missing') notice('The selection helper is missing. Reinstall Hanzi Buddy, or rebuild it (see the README).', 'helper missing');
     else notice('No Chinese or English text selected. 没有选中中文或英文。', 'nothing to look up');
   } catch {
-    notice('Could not copy the selection. Check the Accessibility permission.', 'could not read selection');
+    notice(`Could not copy the selection.${IS_MAC ? ' Check the Accessibility permission.' : ''}`, 'could not read selection');
   } finally {
     grabbing = false;
   }
@@ -395,7 +406,7 @@ function onTranslateHotkey(): void {
   if (isHidden()) {
     showPopup();
   } else {
-    if (app.isHidden()) app.show();
+    unhideApp();
     app.focus({ steal: true });
     win.show();
     win.focus();
@@ -407,6 +418,7 @@ function onTranslateHotkey(): void {
 function dismissTranslate(): void {
   if (!win) return;
   if (isHidden()) return hidePopup();
+  if (!IS_MAC) return win.blur();
   app.hide(); // returns focus to the previous app…
   app.show(); // …and brings the card back without focusing it
 }
@@ -434,9 +446,9 @@ function applyTranslateHotkey(hotkey: string): boolean {
 
 // ---- tray ---------------------------------------------------------------------------------------
 
-/** In hidden mode the menu bar hints at the hotkey whenever Chinese or English text is highlighted. */
+/** In hidden mode the menu bar hints at the hotkey whenever Chinese or English text is highlighted. Windows shows an icon, with no text. */
 function updateTrayTitle(): void {
-  if (!tray) return;
+  if (!tray || !IS_MAC) return;
   const hint = trayFlash || (isHidden() && selection.current ? hotkeyLabel() : '');
   tray.setTitle(hint ? `汉 ${hint}` : '汉');
 }
@@ -506,7 +518,9 @@ function rebuildTrayMenu(): void {
           click: () => updateSettings({ translateHotkey }),
         })),
       },
-      { label: 'Open Accessibility settings…', click: () => void shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility') },
+      ...(IS_MAC
+        ? [{ label: 'Open Accessibility settings…', click: () => void shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility') }]
+        : []),
       { type: 'separator' },
       { label: 'Quit Hanzi Buddy', click: () => app.quit() },
     ]),
@@ -514,7 +528,9 @@ function rebuildTrayMenu(): void {
 }
 
 function createTray(): void {
-  tray = new Tray(nativeImage.createEmpty());
+  // The menu bar shows 汉 as text; the Windows taskbar needs an icon (tray@2x.png is used on high-resolution screens).
+  tray = new Tray(IS_MAC ? nativeImage.createEmpty() : nativeImage.createFromPath(path.join(__dirname, 'tray.png')));
+  if (!IS_MAC) tray.on('click', () => tray?.popUpContextMenu()); // Windows only opens it on right-click
   tray.setToolTip('Hanzi Buddy');
   updateTrayTitle();
   rebuildTrayMenu();
@@ -586,12 +602,13 @@ app.on('window-all-closed', () => {
 
 void app.whenReady().then(() => {
   app.dock?.hide();
+  if (!IS_MAC) app.setAppUserModelId('com.hanzibuddy.app'); // so notifications carry the app's name
   const dir = app.getPath('userData');
   settings = new SettingsStore(dir);
   saved = { zh: new SavedStore(dir, 'zh'), en: new SavedStore(dir, 'en') };
   watcher = new ClipboardWatcher((text) => sendIncoming(text, 'clipboard'));
-  selection = new SelectionWatcher(resourcePath('bin', 'selection-watcher'), updateTrayTitle);
-  doubleTap = new DoubleTapWatcher(resourcePath('bin', 'modifier-tap'), onTranslateHotkey);
+  selection = new SelectionWatcher(helperPath('selection-watcher'), updateTrayTitle);
+  doubleTap = new DoubleTapWatcher(helperPath('modifier-tap'), onTranslateHotkey);
 
   registerIpc();
   win = createWindow();

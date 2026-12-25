@@ -1,6 +1,8 @@
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import type { Voice } from '../shared/types';
 
+// macOS only. On Windows the window speaks (speakInWindow in src/renderer/app.ts).
+
 /** Preferred macOS voices, then any installed voice for the locale. */
 const VOICES: Record<Voice, { preferred: string[]; locale: string }> = {
   zh: { preferred: ['Tingting', 'Shelley (Chinese (China mainland))', 'Flo (Chinese (China mainland))'], locale: 'zh_CN' },
