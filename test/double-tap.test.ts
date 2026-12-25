@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { DOUBLE_TAP_MS, DoubleTapDetector } from '../src/main/double-tap';
-import { doubleTapModifier, translateHotkeyLabel, translateHotkeyMenuLabel } from '../src/shared/hotkey';
+import { doubleTapModifier, hotkeyKeys, translateHotkeyLabel, translateHotkeyMenuLabel } from '../src/shared/hotkey';
 
 describe('DoubleTapDetector', () => {
   it('fires on two quick taps', () => {
@@ -44,9 +44,16 @@ describe('translate hotkey labels', () => {
   it('describes double taps and accelerators', () => {
     assert.equal(doubleTapModifier('DoubleOption'), 'option');
     assert.equal(doubleTapModifier('CommandOrControl+Shift+E'), null);
-    assert.equal(translateHotkeyLabel('DoubleOption'), '⌥⌥');
-    assert.equal(translateHotkeyLabel('CommandOrControl+Shift+E'), '⌘⇧E');
-    assert.equal(translateHotkeyMenuLabel('DoubleControl'), 'Double-tap ⌃ Control');
+    assert.equal(translateHotkeyLabel('DoubleOption', true), '⌥⌥');
+    assert.equal(translateHotkeyLabel('CommandOrControl+Shift+E', true), '⌘⇧E');
+    assert.equal(translateHotkeyMenuLabel('DoubleControl', true), 'Double-tap ⌃ Control');
     assert.equal(translateHotkeyMenuLabel('Off'), 'Off');
+  });
+
+  it('uses Windows key names on Windows', () => {
+    assert.deepEqual(hotkeyKeys('CommandOrControl+Shift+Y', false), ['Ctrl', 'Shift', 'Y']);
+    assert.equal(translateHotkeyLabel('CommandOrControl+Alt+Y', false), 'Ctrl+Alt+Y');
+    assert.equal(translateHotkeyLabel('DoubleControl', false), 'Ctrl, Ctrl');
+    assert.equal(translateHotkeyMenuLabel('DoubleShift', false), 'Double-tap Shift');
   });
 });

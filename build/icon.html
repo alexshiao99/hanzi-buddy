@@ -1,0 +1,11 @@
+<!doctype html>
+<!-- Source of icon.png, tray.png and tray@2x.png. Redraw them with: npx electron scripts/draw-icons.mjs -->
+<meta charset="utf-8" />
+<style>
+  body { margin: 0; background: transparent; }
+  div { position: absolute; display: grid; place-items: center; background: #c2410c; color: #faf6ee; font-family: 'PingFang SC', 'Microsoft YaHei', sans-serif; font-weight: 600; line-height: 1; }
+  .app { inset: 9.77vw; border-radius: 18vw; font-size: 54vw; }
+  .tray { inset: 0; border-radius: 20vw; font-size: 82vw; }
+</style>
+<div>汉</div>
+<script>document.querySelector('div').className = location.hash.slice(1);</script>

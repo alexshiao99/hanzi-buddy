@@ -1,6 +1,6 @@
 # Hanzi Buddy 汉
 
-A small always-on-top macOS helper for learning a language from whatever you're reading. It works both ways and picks the direction by itself:
+A small always-on-top desktop app for macOS and Windows, for learning a language from whatever you're reading. It works both ways and picks the direction by itself:
 
 - **Learning Chinese (中→EN).** Copy or highlight Chinese and you get tone-colored pinyin, an English translation, word-by-word meanings, details for each character, read-aloud, and a saved list with flashcard review.
 - **学英语 (EN→中).** The mirror for Chinese speakers learning English. Copy or highlight English and you get British and American 音标 (in the modern IPA of today's textbooks) above each word, a Chinese translation, word-by-word Chinese meanings, British and American read-aloud, and its own saved list and review. The UI is in Chinese.
@@ -12,7 +12,25 @@ It can sit on screen as a floating card or a bar along the bottom, or stay hidde
   <img src="docs/screenshots/learn-english.png" width="300" alt="学英语: IPA above each English word, the Chinese translation, 英 and 美 voice buttons, and word-by-word Chinese meanings">
 </p>
 
-## Run
+## Install
+
+- **macOS (Apple silicon):** open `Hanzi-Buddy-<version>-mac-arm64.dmg` and drag the app to Applications. It isn't notarized, so on a Mac that didn't build it the first open is blocked: allow it under System Settings → Privacy & Security → **Open Anyway**.
+- **Windows 10/11 (64-bit):** run `Hanzi-Buddy-<version>-win-x64.exe`. It installs for your user only. It isn't signed, so SmartScreen may warn: **More info → Run anyway**.
+
+Both installers are built by the [Desktop app workflow](.github/workflows/desktop.yml): open a finished run and download them under *Artifacts*. To build one yourself, see `npm run dist` under [Code](#code).
+
+### On Windows
+
+This README uses the Mac names. On Windows:
+
+- 汉 is an icon in the taskbar's notification area (it may be behind the **^** arrow). Click it for the menu.
+- The hotkey is **Ctrl+Shift+Y**, and double-tapping **Ctrl** opens the 文A tab. No permission is needed.
+- In hidden mode the icon doesn't change when you highlight text, and notices appear as Windows notifications.
+- Read-aloud uses the voices installed in Windows. If there's no Chinese (or English) one, add it under Settings → Time & language → Speech.
+- Hanzi Buddy can't read text from apps running as administrator.
+- Your words and settings are in `%APPDATA%\Hanzi Buddy\`. Uninstalling keeps them.
+
+## Run from source
 
 ```bash
 nvm use            # Node 26 (see .nvmrc)
@@ -110,7 +128,7 @@ The translate shortcut uses `native/modifier-tap.c`, a listen-only event tap. It
 
 ## Privacy
 
-Phrase translation sends the text you look up to Google Translate and MyMemory. With **Watch clipboard** on, that includes any Chinese or English text you copy, so you may want to pause watching (●) while copying private English text. Text you type in the 文A tab is sent when you press Enter (the dictionary matches shown while typing stay on your Mac). Nothing is sent until you answer the notice on first launch, and you can switch it off any time with **Online translation** in the 汉 menu. Pronunciation, word meanings, speech and your saved words stay on your Mac.
+Phrase translation sends the text you look up to Google Translate and MyMemory. With **Watch clipboard** on, that includes any Chinese or English text you copy, so you may want to pause watching (●) while copying private English text. Text you type in the 文A tab is sent when you press Enter (the dictionary matches shown while typing stay on your computer). Nothing is sent until you answer the notice on first launch, and you can switch it off any time with **Online translation** in the 汉 menu. Pronunciation, word meanings, speech and your saved words stay on your computer.
 
 ## Data
 
@@ -125,7 +143,7 @@ Both dictionaries are external datasets, registered in [`data/datasets.csv`](dat
 
 Every download is pinned to a commit and checked against its registered checksum before it's saved.
 
-The raw files are never edited. `data/scripts/build-english.mjs` combines them into the app's word list, `data/processed/english.tsv` (8.8 MB, British and American 音标 in separate columns). It slims ECDICT: about 58,000 common words (those with a frequency rank, an exam tag such as 中考/高考/CET-4, Oxford 3000 or Collins stars), their inflections, and 847 common phrases of up to 3 words (like "a lot"). That's 92,163 entries in all. Then it adds the 音标 described above. Rebuild it with `node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON data/scripts/build-english.mjs`; the script imports the TypeScript converters directly, which Node 26 runs as is, and the flag only silences Node's notice about that. The `.dmg` ships only `cedict.txt`, `english.tsv` and the three licences.
+The raw files are never edited. `data/scripts/build-english.mjs` combines them into the app's word list, `data/processed/english.tsv` (8.8 MB, British and American 音标 in separate columns). It slims ECDICT: about 58,000 common words (those with a frequency rank, an exam tag such as 中考/高考/CET-4, Oxford 3000 or Collins stars), their inflections, and 847 common phrases of up to 3 words (like "a lot"). That's 92,163 entries in all. Then it adds the 音标 described above. Rebuild it with `node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON data/scripts/build-english.mjs`; the script imports the TypeScript converters directly, which Node 26 runs as is, and the flag only silences Node's notice about that. The installers ship only `cedict.txt`, `english.tsv` and the three licences.
 
 ## How it works
 
@@ -140,7 +158,7 @@ The raw files are never edited. `data/scripts/build-english.mjs` combines them i
 | Phrase translation (both directions) | Google Translate free endpoint (unofficial, no key); MyMemory (free, ~5000 chars/day) is also asked if Google is slow (>1.5s) or fails. Without internet you still get pronunciation + word meanings. |
 | Which mode a selection opens | `detectLang()` in `src/main/lookup.ts` |
 | UI text in both languages | `src/renderer/i18n.ts` |
-| Speech | macOS `say`: Tingting (Chinese), Daniel (British), Samantha (American) |
+| Speech | macOS `say`: Tingting (Chinese), Daniel (British), Samantha (American). Windows: its installed voices, through the browser speech API |
 | Your data | `~/Library/Application Support/Hanzi Buddy/` (`saved.json`, `saved-en.json`, `settings.json`) |
 
 ## Code
@@ -153,7 +171,8 @@ src/shared/    types.ts (settings, HanziApi) · hotkey.ts (hotkey choices and la
 src/preload/   preload.ts — typed bridge (HanziApi in src/shared/types.ts)
 src/renderer/  index.html · styles.css · app.ts · i18n.ts (UI text for both modes)
 native/        selection-watcher.c — highlight watcher for hidden mode · modifier-tap.c — double-tap ⌃ watcher
-               clipboard-grab.m — ⌘C that restores the clipboard
+               clipboard-grab.m — ⌘C that restores the clipboard · windows/ — the same three for Windows
+build/         app and taskbar icons, drawn from icon.html by scripts/draw-icons.mjs
 data/          datasets.csv · facts/ · scripts/build-english.mjs (raw/ and processed/ are downloaded and built, not committed)
 test/          lookup, character details, english, pronunciation, storage, selection, double-tap and saved-order tests
 docs/          screenshots for this README
@@ -161,7 +180,8 @@ docs/          screenshots for this README
 
 - `npm run typecheck` runs `tsc --noEmit`; the build uses esbuild (`scripts/build.mjs`), which also compiles the native helpers into `bin/` when their source changes.
 - `npm test` runs the tests. The lookup and English tests need the dictionaries from `npm install`; the others don't. If a download failed, retry with `node scripts/fetch-dict.mjs`.
-- `npm run dist` builds `release/Hanzi Buddy-*.dmg` for this Mac's architecture, and stops if a dictionary can't be downloaded. It's ad-hoc signed, not notarized, so other Macs will warn on first open and macOS may ask for Accessibility again after each new build.
+- `npm run dist` builds the installer for the computer it runs on (`.dmg` on a Mac, `.exe` on Windows) into `release/`. It stops if a dictionary can't be downloaded or a helper doesn't compile. Windows needs MinGW-w64 (`g++`) on the PATH. The Mac app is ad-hoc signed, not notarized, so other Macs will warn on first open and macOS may ask for Accessibility again after each new build.
+- `npm run smoke` starts the app that `npm run dist` just built, on a throwaway profile, and checks its lookups. On Windows, `scripts/test-windows-helpers.ps1` tests the helpers on a real window.
 - `npm run test:lookup -- 我喜欢学中文` tests the Chinese lookup pipeline from the CLI.
 - `HANZI_SNAPSHOT=/some/dir npm start` saves a PNG of the card after each lookup (for debugging).
 - To try changes without touching your own words and settings, run a second copy on a separate profile: `npm run build && npx electron . --user-data-dir=/tmp/hanzi-test`. Turn its hotkeys off in its 汉 menu so they don't clash with your main copy. The README screenshots were taken this way, with sample saved words.

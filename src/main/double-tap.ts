@@ -75,7 +75,7 @@ export class DoubleTapWatcher {
     const modifier = this.modifier;
     if (!modifier || !this.available) return;
     const detector = new DoubleTapDetector();
-    const proc = spawn(this.binPath, [modifier], { stdio: ['pipe', 'pipe', 'ignore'] });
+    const proc = spawn(this.binPath, [modifier, String(process.pid)], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
     this.proc = proc;
     createInterface({ input: proc.stdout! }).on('line', (line) => {
       if (this.proc !== proc) return;

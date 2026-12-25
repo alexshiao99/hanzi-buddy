@@ -28,8 +28,8 @@ const STRINGS = {
 
   // first-run notice
   noticeText: {
-    zh: 'Phrase translation sends the text you look up, including text you copy while clipboard watching is on and text you type in Translate, to Google Translate and MyMemory. Pronunciation, word meanings and speech stay on your Mac.',
-    en: '整句翻译会把你查询的文字（包括开启剪贴板监听时复制的文字，以及在翻译页输入的文字）发送给 Google 翻译和 MyMemory。音标、单词释义和朗读都只在你的 Mac 上处理。',
+    zh: 'Phrase translation sends the text you look up, including text you copy while clipboard watching is on and text you type in Translate, to Google Translate and MyMemory. Pronunciation, word meanings and speech stay on your computer.',
+    en: '整句翻译会把你查询的文字（包括开启剪贴板监听时复制的文字，以及在翻译页输入的文字）发送给 Google 翻译和 MyMemory。音标、单词释义和朗读都只在你的电脑上处理。',
   },
   noticeAllow: { zh: 'Use online translation', en: '使用在线翻译' },
   noticeDeny: { zh: 'Stay offline', en: '保持离线' },
@@ -56,6 +56,14 @@ const STRINGS = {
   phraseUnavailable: { zh: 'Phrase translation unavailable (offline?). Word meanings are below.', en: '整句翻译不可用（没有联网？）。单词释义见下方。' },
   phraseOff: { zh: 'Online translation is off. Word meanings are below.', en: '在线翻译已关闭。单词释义见下方。' },
   notInDictionary: { zh: '(not in dictionary)', en: '（词典中没有）' },
+  noChineseVoice: {
+    zh: 'Windows has no Chinese voice yet. Add one in Settings → Time & language → Speech, then restart Hanzi Buddy.',
+    en: 'Windows 还没有中文语音。请在 设置 → 时间和语言 → 语音 里添加，然后重启 Hanzi Buddy。',
+  },
+  noEnglishVoice: {
+    zh: 'Windows has no English voice yet. Add one in Settings → Time & language → Speech, then restart Hanzi Buddy.',
+    en: 'Windows 还没有英语语音。请在 设置 → 时间和语言 → 语音 里添加，然后重启 Hanzi Buddy。',
+  },
   listenWord: { zh: 'Listen', en: '朗读' },
   saveWord: { zh: 'Save this word', en: '收藏这个词' },
   unsaveWord: { zh: 'Remove from saved', en: '取消收藏' },
@@ -77,7 +85,7 @@ const STRINGS = {
   typeOpen: { zh: 'Word by word →', en: '逐词释义 →' },
   dictionary: { zh: 'Dictionary', en: '词典' },
   typeUnavailable: { zh: 'Translation unavailable (offline?).', en: '翻译不可用（没有联网？）。' },
-  typeOff: { zh: 'Online translation is off (turn it on in the 汉 menu).', en: '在线翻译已关闭（在菜单栏 汉 菜单里打开）。' },
+  typeOff: { zh: 'Online translation is off (turn it on in the 汉 menu).', en: '在线翻译已关闭（在 汉 菜单里打开）。' },
   matchesBelow: { zh: ' Dictionary matches are below.', en: '词典结果见下方。' },
   noMatches: { zh: ' No dictionary matches either.', en: '词典里也没有找到。' },
   pressEnter: { zh: 'Press Enter to translate.', en: '按回车翻译。' },

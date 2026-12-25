@@ -1,4 +1,5 @@
-import { hotkeyLabel, translateHotkeyLabel } from '../shared/hotkey';
+import { hotkeyKeys, hotkeyLabel, translateHotkeyLabel } from '../shared/hotkey';
+import { IS_MAC } from '../shared/platform';
 import { groupSaved, plain } from '../shared/saved-order';
 import { canTranslate, type AppMode, type CharDetails, type EnglishMatch, type HanziApi, type Lang, type LookupResult, type SavedItem, type SavedSort, type Settings, type Voice, type WordInfo } from '../shared/types';
 import { groupLabel, t as translateString, translatePage, type StringKey } from './i18n';
@@ -157,7 +158,7 @@ function applySettings(s: Settings): void {
   $('translation-notice').hidden = s.translationNoticeSeen;
   const label = hotkeyLabel(s.hotkey);
   $('en-hotkey-hint').textContent = s.translateHotkey === 'Off' ? '' : t('typeHotkey', translateHotkeyLabel(s.translateHotkey));
-  $('hotkey-hint').replaceChildren(...Array.from(label, (key) => h('kbd', { text: key })));
+  $('hotkey-hint').replaceChildren(...hotkeyKeys(s.hotkey).map((key) => h('kbd', { text: key })));
   document.body.classList.toggle('tones', s.toneColors);
 
   const direction = $('btn-direction');
@@ -205,8 +206,23 @@ async function setLang(next: Lang): Promise<void> {
 
 // ---- speech -------------------------------------------------------------------------------------
 
-/** English is read in the accent last picked with 🔊 英 / 🔊 美; it's remembered on this Mac. */
+/** English is read in the accent last picked with 🔊 英 / 🔊 美; it's remembered on this computer. */
 let accent: Voice = localStorage.getItem('accent') === 'en-US' ? 'en-US' : 'en-GB';
+
+/** Windows: the voices that come with Windows, through the browser's speech API. (macOS uses `say`, in the main process.) */
+function speakInWindow(text: string, slow: boolean, voice: Voice): void {
+  const locale = voice === 'zh' ? 'zh-CN' : voice;
+  const voices = speechSynthesis.getVoices().filter((v) => v.localService);
+  const match = voices.find((v) => v.lang === locale) ?? voices.find((v) => v.lang.startsWith(locale.slice(0, 2)));
+  if (!match) return toast(t(voice === 'zh' ? 'noChineseVoice' : 'noEnglishVoice'));
+  speechSynthesis.cancel();
+  const speech = new SpeechSynthesisUtterance(text);
+  speech.voice = match;
+  speech.lang = match.lang;
+  speech.rate = slow ? 0.6 : 1;
+  speechSynthesis.speak(speech);
+}
+if (!IS_MAC) speechSynthesis.getVoices(); // the list loads in the background, so ask for it early
 
 function say(text: string, slow = false, voice?: Voice): void {
   if (voice && voice !== 'zh' && voice !== accent) {
@@ -214,7 +230,9 @@ function say(text: string, slow = false, voice?: Voice): void {
     localStorage.setItem('accent', voice);
     renderResult(); // the 音标 above the words follows the accent
   }
-  void api.speak(text, slow, voice ?? (langOf(text) === 'zh' ? 'zh' : accent));
+  const chosen = voice ?? (langOf(text) === 'zh' ? 'zh' : accent);
+  if (IS_MAC) void api.speak(text, slow, chosen);
+  else speakInWindow(text, slow, chosen);
 }
 
 /**
