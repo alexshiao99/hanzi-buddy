@@ -22,8 +22,11 @@ async function waitFor(condition: () => boolean, timeoutMs = 8000): Promise<void
   }
 }
 
+/** The fake helpers are shell scripts. scripts/test-windows-helpers.ps1 tests the real ones on Windows. */
+const skip = process.platform === 'win32';
+
 describe('SelectionWatcher', () => {
-  it('reports highlighted text from the helper', async () => {
+  it('reports highlighted text from the helper', { skip }, async () => {
     const watcher = new SelectionWatcher(fakeHelper(`echo '"你好"'; sleep 10`), () => {});
     watcher.start();
     await waitFor(() => watcher.current === '你好');
@@ -39,7 +42,7 @@ describe('SelectionWatcher', () => {
     watcher.stop();
   });
 
-  it('ignores the exit of a helper it already replaced', async () => {
+  it('ignores the exit of a helper it already replaced', { skip }, async () => {
     const helper = fakeHelper(`trap 'sleep 0.3; exit 0' TERM; echo '"你好"'; sleep 10 & wait`);
     const watcher = new SelectionWatcher(helper, () => {});
     watcher.start();
@@ -52,7 +55,7 @@ describe('SelectionWatcher', () => {
     watcher.stop();
   });
 
-  it('restarts a helper that crashes', async () => {
+  it('restarts a helper that crashes', { skip }, async () => {
     let changes = 0;
     const watcher = new SelectionWatcher(fakeHelper(`echo '"你好"'; exit 1`), () => changes++);
     watcher.start();
